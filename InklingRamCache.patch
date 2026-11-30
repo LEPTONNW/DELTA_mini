@@ -1,0 +1,196 @@
+diff --git a/engine/src/inkling2/cuda/ink_cuda_backend.cu b/engine/src/inkling2/cuda/ink_cuda_backend.cu
+index 865c5df..d1c0f58 100644
+--- a/engine/src/inkling2/cuda/ink_cuda_backend.cu
++++ b/engine/src/inkling2/cuda/ink_cuda_backend.cu
+@@ -850,6 +850,97 @@ public:
+     bool restore_prompt_checkpoint(int slot, int seq_len) override {
+         return restore_checkpoint(slot, seq_len, false);
+     }
++
++    bool park_prompt_checkpoint(int slot, int seq_len) override {
++        const size_t bytes = parked_global_bytes(slot, seq_len);
++        constexpr uint64_t gib = 1ull << 30;
++        if (!bytes || bytes > 4 * gib || !prompt_ckpts_[slot].valid || prompt_ckpts_[slot].seq_len != seq_len ||
++            strata::ink::ink_ram_available_bytes() < bytes + 4 * gib) return false;
++
++        std::unique_ptr<uint8_t[]> global;
++        try {
++            global = std::make_unique_for_overwrite<uint8_t[]>(bytes);
++        } catch (const std::bad_alloc&) {
++            return false;
++        }
++        const auto start = std::chrono::steady_clock::now();
++        transfer_parked_global(seq_len, global.get(), true);
++        parked_global_ = std::move(global);
++        parked_checkpoint_ = std::move(prompt_ckpts_[slot]);
++        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++        std::fprintf(stderr, "[InkCUDA] RAM prompt cache parked: %d tokens, %.1f MiB global KV, %.1f ms\n",
++                     seq_len, bytes / 1048576.0, ms);
++        return true;
++    }
++
++    bool restore_parked_prompt(int slot, int seq_len) override {
++        if (!parked_global_ || !parked_checkpoint_.valid || parked_checkpoint_.seq_len != seq_len ||
++            !parked_global_bytes(slot, seq_len)) return false;
++
++        const auto start = std::chrono::steady_clock::now();
++        reset_slot(slot);
++        transfer_parked_global(seq_len, parked_global_.get(), false);
++        prompt_ckpts_[slot] = std::move(parked_checkpoint_);
++        parked_checkpoint_ = PromptCkpt{};
++        parked_global_.reset();
++        const bool restored = restore_prompt_checkpoint(slot, seq_len);
++        if (restored) {
++            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++            std::fprintf(stderr, "[InkCUDA] RAM prompt cache restored: %d tokens, %.1f ms\n", seq_len, ms);
++        }
++        return restored;
++    }
++
++    size_t parked_global_bytes(int slot, int seq_len) const {
++        // This cache is for one active slot on one GPU, with the normal VRAM/mapped-host KV layout.
++        if (!initialized_ || max_slots_ != 1 || slot != 0 || seq_len <= 0 || model_.ls_active ||
++            model_.ep2_active || runner_->elastic_kv.enabled) return 0;
++        size_t bytes = 0;
++        for (const auto& kv : runner_->kv_desc) {
++            if (kv.is_swa) continue;
++            if (kv.cap_pos < seq_len) return 0;
++            bytes += static_cast<size_t>(seq_len) * strata::ink::InkCudaRunner::kv_bytes_per_visit_pos(runner_->kv_dtype);
++        }
++        return bytes;
++    }
++
++    void transfer_parked_global(int seq_len, uint8_t* buffer, bool save) {
++        using namespace strata::ink;
++        INK_CK(cudaSetDevice(gpu_id_));
++        ckpt_sync();
++        // Store each tensor in token order, independently of the current VRAM/host split.
++        for (int visit = 0; visit < kInkVisits; ++visit) {
++            const auto& kv = runner_->kv_desc[visit];
++            if (kv.is_swa) continue;
++            const int device_rows = std::min(seq_len, kv.host_cap ? kv.dev_cap : kv.cap_pos);
++            const int host_rows = seq_len - device_rows;
++            auto transfer = [&](void* device, void* host, size_t row_bytes) {
++                const size_t device_bytes = static_cast<size_t>(device_rows) * row_bytes;
++                const size_t host_bytes = static_cast<size_t>(host_rows) * row_bytes;
++                if (device_bytes) {
++                    INK_CK(cudaMemcpy(save ? static_cast<void*>(buffer) : device,
++                                      save ? device : static_cast<void*>(buffer), device_bytes,
++                                      save ? cudaMemcpyDeviceToHost : cudaMemcpyHostToDevice));
++                    buffer += device_bytes;
++                }
++                if (host_bytes) {
++                    std::memcpy(save ? static_cast<void*>(buffer) : host,
++                                save ? host : static_cast<void*>(buffer), host_bytes);
++                    buffer += host_bytes;
++                }
++            };
++            if (kv.kv_fmt == 0) {
++                transfer(kv.k_f16, runner_->host_kv_raw_k[visit], kInkKVDim * sizeof(__half));
++                transfer(kv.v_f16, runner_->host_kv_raw_v[visit], kInkKVDim * sizeof(__half));
++            } else {
++                transfer(kv.k_f8, runner_->host_kv_raw_k[visit], kInkKVDim);
++                transfer(kv.v_f8, runner_->host_kv_raw_v[visit], kv.kv_fmt == 3 ? kInkKVDim / 2 : kInkKVDim);
++                transfer(kv.k_sc, runner_->host_kv_raw_ksc[visit], kInkKVHeads * sizeof(float));
++                transfer(kv.v_sc, runner_->host_kv_raw_vsc[visit], kInkKVHeads * sizeof(float));
++            }
++        }
++    }
++
+     bool supports_shared_checkpoint() const override {
+         return initialized_ && (model_.ls_active || d_sconv_snap_ != nullptr) && max_slots_ <= 8;   // (a layer split: the per-stage copies of save_checkpoint)
+     }
+@@ -2660,6 +2751,8 @@ private:
+         model_.free_all();
+         prompt_ckpts_.clear();
+         shared_ckpts_.clear();
++        parked_checkpoint_ = PromptCkpt{};
++        parked_global_.reset();
+         initialized_ = false;
+     }
+ 
+@@ -2711,6 +2804,8 @@ private:
+     std::vector<int> snap_M_;
+     std::vector<PromptCkpt> prompt_ckpts_;
+     std::vector<PromptCkpt> shared_ckpts_;
++    PromptCkpt parked_checkpoint_;
++    std::unique_ptr<uint8_t[]> parked_global_;
+     bool tree_snap_ready_ = false;
+     int tree_snap_p0_ = 0;
+     int tree_snap_M_ = 0;
+diff --git a/engine/src/inkling2/ink_backend.h b/engine/src/inkling2/ink_backend.h
+index 6c60510..d0942be 100644
+--- a/engine/src/inkling2/ink_backend.h
++++ b/engine/src/inkling2/ink_backend.h
+@@ -116,6 +116,16 @@ public:
+         return false;
+     }
+ 
++    // A parked prompt also owns its global KV, so resetting the active slot cannot invalidate it.
++    virtual bool park_prompt_checkpoint(int slot, int seq_len) {
++        (void)slot; (void)seq_len;
++        return false;
++    }
++    virtual bool restore_parked_prompt(int slot, int seq_len) {
++        (void)slot; (void)seq_len;
++        return false;
++    }
++
+     // Separate shared-prefix snapshot; valid only while this slot's global KV prefix is intact.
+     virtual bool supports_shared_checkpoint() const { return false; }
+     virtual bool save_shared_checkpoint(int slot, int seq_len) {
+diff --git a/engine/src/inkling2/ink_serve.h b/engine/src/inkling2/ink_serve.h
+index fc34bbd..8eae79a 100644
+--- a/engine/src/inkling2/ink_serve.h
++++ b/engine/src/inkling2/ink_serve.h
+@@ -20,6 +20,7 @@
+ #include <numeric>
+ #include <random>
+ #include <string>
++#include <string_view>
+ #include <thread>
+ #include <unordered_map>
+ #include <vector>
+@@ -624,6 +625,10 @@ inline int run_serve_loop(const ServeConfig& cfg, InkModelFile& mf, InkBackend&
+     proto("READY %d stop hold holdb", eff_max_ctx);
+ 
+     std::vector<ActiveReq> reqs(P);
++    const char* park_env = std::getenv("STRATA_INK_PARK_PROMPT");
++    const bool park_auxiliary = P == 1 && park_env && std::string_view(park_env) == "1";
++    constexpr int main_prompt_min = 2048;
++    std::vector<int32_t> parked_prefix;
+     std::unordered_map<std::string, int> req_id_to_slot;
+     ServeInput in;
+     in.start();
+@@ -752,7 +757,16 @@ inline int run_serve_loop(const ServeConfig& cfg, InkModelFile& mf, InkBackend&
+                 std::equal(rq.shared_prefix.begin(), rq.shared_prefix.end(), rq.prompt_ids.begin())) {
+                 shared_match = pg.pin;
+             }
+-            if (shared_match > full_match && shared_match > ckpt_match &&
++            const int parked_len = static_cast<int>(parked_prefix.size());
++            if (parked_len > std::max({full_match, ckpt_match, shared_match}) && parked_len < rq.prompt_len &&
++                std::equal(parked_prefix.begin(), parked_prefix.end(), rq.prompt_ids.begin()) &&
++                backend.restore_parked_prompt(rq.slot, parked_len)) {
++                reuse = parked_len;
++                rq.prompt_ckpt_prefix.swap(parked_prefix);
++                parked_prefix.clear();
++                rq.cached_prefix = rq.prompt_ckpt_prefix;
++                rq.shared_prefix.clear();
++            } else if (shared_match > full_match && shared_match > ckpt_match &&
+                 backend.restore_shared_checkpoint(rq.slot, shared_match)) {
+                 reuse = shared_match;
+                 rq.cached_prefix = rq.shared_prefix;
+@@ -773,6 +787,13 @@ inline int run_serve_loop(const ServeConfig& cfg, InkModelFile& mf, InkBackend&
+             }
+         }
+         if (reuse == 0) {
++            const int held = static_cast<int>(rq.prompt_ckpt_prefix.size());
++            if (park_auxiliary && rq.prompt_len < main_prompt_min && held >= main_prompt_min &&
++                rq.cached_prefix.size() >= rq.prompt_ckpt_prefix.size() &&
++                std::equal(rq.prompt_ckpt_prefix.begin(), rq.prompt_ckpt_prefix.end(), rq.cached_prefix.begin()) &&
++                backend.park_prompt_checkpoint(rq.slot, held)) {
++                parked_prefix.swap(rq.prompt_ckpt_prefix);
++            }
+             backend.reset_slot(rq.slot);
+             rq.cached_prefix.clear();
+             rq.prompt_ckpt_prefix.clear();

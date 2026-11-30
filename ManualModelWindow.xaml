@@ -1,0 +1,105 @@
+<Window x:Class="DELTA_mini.ManualModelWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="모델 수동 지정" Width="665" SizeToContent="Height" MaxHeight="680"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#090B0F" Foreground="#E9EDF0"
+        FontFamily="Bahnschrift, Segoe UI, Malgun Gothic" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="SectionLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#00F0FF"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Margin" Value="0,0,0,7"/>
+        </Style>
+        <Style x:Key="PathField" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="Background" Value="#171D25"/>
+            <Setter Property="Foreground" Value="#E9EDF0"/>
+            <Setter Property="BorderBrush" Value="#35434E"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="8,4"/>
+        </Style>
+        <Style x:Key="PickerButton" TargetType="Button">
+            <Setter Property="Background" Value="#222A33"/>
+            <Setter Property="Foreground" Value="#E9EDF0"/>
+            <Setter Property="BorderBrush" Value="#35434E"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="23,19">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="모델 수동 지정" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Border Padding="15" BorderThickness="1" BorderBrush="#35434E" Background="#11151B">
+                <StackPanel>
+                    <TextBlock x:Name="MainModelLabel" Text="본 모델" Style="{StaticResource SectionLabel}"/>
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="PickMain" DockPanel.Dock="Right" Content="파일 선택" Click="PickMain_Click"
+                                Style="{StaticResource PickerButton}" AutomationProperties.Name="본 모델 파일 선택"/>
+                        <TextBox x:Name="MainPath" Style="{StaticResource PathField}"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=MainModelLabel}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="MainStatus" Foreground="#9AA8B3" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Text="GGUF 또는 Strata 파일을 선택하세요."/>
+
+                    <Separator Margin="0,13" Background="#35434E"/>
+                    <TextBlock x:Name="DraftLabel" Text="초안 모델" Style="{StaticResource SectionLabel}"/>
+                    <ComboBox x:Name="DraftChoiceBox" Width="192" HorizontalAlignment="Left" Padding="6,4"
+                              AutomationProperties.LabeledBy="{Binding ElementName=DraftLabel}"
+                              SelectionChanged="DraftChoiceBox_SelectionChanged">
+                        <ComboBoxItem Content="자동 감지"/>
+                        <ComboBoxItem Content="MTP 파일"/>
+                        <ComboBoxItem Content="DFlash2 파일"/>
+                        <ComboBoxItem Content="끄기"/>
+                    </ComboBox>
+                    <DockPanel x:Name="DraftFileRow" Margin="0,7,0,0" LastChildFill="True">
+                        <Button x:Name="PickDraft" DockPanel.Dock="Right" Content="파일 선택"
+                                Click="PickDraft_Click" Style="{StaticResource PickerButton}"
+                                AutomationProperties.Name="초안 모델 파일 선택"/>
+                        <TextBox x:Name="DraftPath" Style="{StaticResource PathField}"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=DraftLabel}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="DraftStatus" Foreground="#9AA8B3" Margin="0,6,0,0" TextWrapping="Wrap"/>
+
+                    <Separator Margin="0,13" Background="#35434E"/>
+                    <TextBlock x:Name="VisionLabel" Text="비전 모델" Style="{StaticResource SectionLabel}"/>
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="ClearVision" DockPanel.Dock="Right" Content="자동"
+                                Click="ClearVision_Click" Style="{StaticResource PickerButton}"
+                                AutomationProperties.Name="비전 자동 감지로 되돌리기"/>
+                        <Button x:Name="PickVision" DockPanel.Dock="Right" Content="파일 선택"
+                                Click="PickVision_Click" Style="{StaticResource PickerButton}"
+                                AutomationProperties.Name="비전 모델 파일 선택"/>
+                        <TextBox x:Name="VisionPath" Style="{StaticResource PathField}"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=VisionLabel}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="VisionStatus" Foreground="#9AA8B3" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="DialogStatus" Margin="0,0,10,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Foreground="#FCEE09" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button Content="취소" IsCancel="True" MinWidth="76" Margin="0,0,8,0"
+                        Style="{DynamicResource ActionButton}" Background="#222A33"
+                        Foreground="#E9EDF0" BorderBrush="#35434E"/>
+                <Button x:Name="Confirm" Content="확인" IsDefault="True" MinWidth="76"
+                        Style="{DynamicResource ActionButton}" Click="Confirm_Click"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

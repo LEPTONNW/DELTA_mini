@@ -1,0 +1,6 @@
+/.vs/
+/bin/
+/obj/
+/Engine/
+/models/
+*.csproj.user

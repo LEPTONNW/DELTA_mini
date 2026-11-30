@@ -1,0 +1,80 @@
+﻿<Window x:Class="DELTA_mini.ModelDownloadWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="모델 다운로드" Width="558" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#090B0F" Foreground="#E9EDF0"
+        FontFamily="Bahnschrift, Segoe UI, Malgun Gothic" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="DownloadAction" TargetType="Button">
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="MinWidth" Value="92"/>
+            <Setter Property="Background" Value="#222A33"/>
+            <Setter Property="BorderBrush" Value="#35434E"/>
+            <Setter Property="Foreground" Value="#E9EDF0"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonFrame" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1,1,2,2"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonFrame" Property="BorderBrush" Value="#00F0FF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ButtonFrame" Property="BorderBrush" Value="#00F0FF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonFrame" Property="Opacity" Value="0.7"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonFrame" Property="Opacity" Value="0.5"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="23,18,23,19">
+        <Border Height="3" Background="#00F0FF" Width="56" HorizontalAlignment="Left" Margin="0,0,0,11"/>
+        <TextBlock Text="모델 다운로드" FontSize="23" FontWeight="SemiBold"/>
+        <TextBlock x:Name="ModelTitle" Foreground="#FCEE09" Margin="0,5,0,3" FontWeight="Bold"/>
+        <TextBlock x:Name="DirectoryText" Foreground="#9AA8B3" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,13"/>
+        <ItemsControl x:Name="Files">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Background="#11151B" BorderBrush="#35434E" BorderThickness="1,1,2,1"
+                            Padding="11,8" Margin="0,0,0,6">
+                        <StackPanel>
+                            <DockPanel LastChildFill="True" Margin="0,0,0,7">
+                                <TextBlock DockPanel.Dock="Right" Foreground="#9AA8B3" Margin="7,0,0,0"
+                                           Text="{Binding Status}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Title}" FontWeight="Bold" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <ProgressBar Height="5" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                         Background="#222A33" Foreground="#00F0FF"
+                                         AutomationProperties.Name="{Binding Title}"/>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="DownloadStatus" Foreground="#9AA8B3" TextWrapping="Wrap" Margin="0,6,0,13"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+            <Button x:Name="CancelButton" Content="취소" Style="{StaticResource DownloadAction}"
+                    Click="CancelButton_Click" Margin="0,0,8,0"/>
+            <Button x:Name="DownloadButton" Content="다운로드" Style="{StaticResource DownloadAction}"
+                    Background="#FCEE09" BorderBrush="#FCEE09" Foreground="#090B0F"
+                    Click="DownloadButton_Click" IsDefault="True"/>
+        </StackPanel>
+    </StackPanel>
+</Window>
