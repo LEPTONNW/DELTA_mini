@@ -28,7 +28,7 @@ internal static class ModelDownloader
         long bytesNeeded = missing.Sum(asset => asset.Size - asset.PartialBytes(directory));
         var drive = new DriveInfo(Path.GetPathRoot(directory)!);
         if (bytesNeeded > drive.AvailableFreeSpace)
-            throw new IOException($"모델 폴더에 {bytesNeeded / 1e9:0.00} GB의 여유 공간이 필요합니다.");
+            throw new IOException($"다운로드 폴더에 {bytesNeeded / 1e9:0.00} GB의 여유 공간이 필요합니다.");
 
         foreach (var asset in assets)
         {
@@ -47,7 +47,7 @@ internal static class ModelDownloader
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
         {
-            throw new IOException("같은 models 폴더에 다른 다운로드가 진행 중입니다.", ex);
+            throw new IOException("같은 폴더에 다른 다운로드가 진행 중입니다.", ex);
         }
     }
 

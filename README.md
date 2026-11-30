@@ -10,6 +10,8 @@ DELTA MINI는 Windows에서 Inkling-2-Mini 모델을 실행하는 WPF 앱입니�
 2. **모델 선택**에서 모델을 고르고 **서버 시작**을 누릅니다.
 3. 필요한 모델 파일이 빠져 있으면 다운로드 창에서 **다운로드**를 누릅니다. 다운로드와 검증이 끝나면 서버 시작을 이어갑니다.
 
+자체 포함 배포본은 앱 시작 시 GitHub의 최신 정식 릴리스를 확인합니다. 새 버전이 있으면 **업데이트** 또는 **나중에**를 선택할 수 있습니다. 업데이트를 선택하면 ZIP을 내려받아 SHA-256을 검증하고, 서빙을 종료한 뒤 앱을 교체하고 다시 실행합니다. `models` 폴더는 유지되며 교체된 파일은 앱 폴더 안 `.delta-mini-update`의 해당 작업 `previous`에 보관됩니다.
+
 ## 지원 환경
 
 - Windows x64, AVX2를 지원하는 CPU, 시스템 RAM 32 GB 이상
@@ -84,6 +86,8 @@ dotnet publish .\DELTA_mini.csproj -c Release -r win-x64 --self-contained true
 ```powershell
 .\Build-InklingRamCache.ps1 -StrataSource '<Strata 체크아웃 경로>' -CudaToolkit '<CUDA 13 Toolkit 경로>'
 ```
+
+업데이트 배포 시 `DELTA_mini.csproj`의 `Version`과 GitHub 릴리스 태그 `vX.Y.Z`를 맞춥니다. 자체 포함 배포 폴더를 `DELTA-mini/`라는 최상위 디렉터리로 담은 `DELTA-MINI-win-x64.zip`을 정식 릴리스의 에셋으로 첨부합니다. 앱은 GitHub가 제공하는 ZIP의 SHA-256으로 다운로드를 검증합니다.
 
 ## 라이선스와 출처
 

@@ -1,0 +1,22 @@
+<Window x:Class="DELTA_mini.AppUpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DELTA MINI 업데이트" Width="456" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#090B0F" Foreground="#E9EDF0" FontFamily="Segoe UI, Malgun Gothic" FontSize="13">
+    <StackPanel Margin="22">
+        <TextBlock Text="새 업데이트가 있습니다" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock x:Name="VersionText" Foreground="#00F0FF" Margin="0,7,0,9"/>
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,0,0,10"
+                   AutomationProperties.LiveSetting="Polite"
+                   Text="다운로드가 끝나면 현재 서빙을 종료하고 업데이트를 적용한 뒤 앱을 다시 시작합니다."/>
+        <ProgressBar x:Name="DownloadProgress" Height="5" Minimum="0" Maximum="100"
+                     Foreground="#00F0FF" Background="#222A33" Visibility="Collapsed"
+                     AutomationProperties.Name="업데이트 다운로드 진행률"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,15,0,0">
+            <Button x:Name="LaterButton" Content="나중에" Click="Later_Click" Padding="14,6" MinWidth="88" Margin="0,0,8,0"/>
+            <Button x:Name="InstallButton" Content="업데이트" Click="Install_Click" IsDefault="True"
+                    Padding="14,6" MinWidth="88" Background="#FCEE09" Foreground="#090B0F"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

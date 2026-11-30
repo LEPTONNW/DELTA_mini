@@ -3,4 +3,5 @@
 /obj/
 /Engine/
 /models/
+/.delta-mini-update/
 *.csproj.user

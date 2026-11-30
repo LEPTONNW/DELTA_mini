@@ -57,7 +57,7 @@ public partial class MainWindow : Window
         _gpuTimer.Tick += async (_, _) => await RefreshGpuTelemetryAsync();
         _systemTimer.Start();
         _gpuTimer.Start();
-        await Task.WhenAll(RefreshGpuTelemetryAsync(), RefreshEngineStatusAsync(), RefreshServingGpuChoicesAsync());
+        await Task.WhenAll(RefreshGpuTelemetryAsync(), RefreshEngineStatusAsync(), RefreshServingGpuChoicesAsync(), OfferAppUpdateAsync());
     }
 
     protected override void OnClosed(EventArgs e)

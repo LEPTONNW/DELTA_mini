@@ -3,13 +3,15 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
+    <Version>0.1.1</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Engine\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Engine\**;models\**;.delta-mini-update\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Apply-AppUpdate.ps1" LogicalName="DELTA_mini.ApplyAppUpdate" />
     <Content Include="StrataServe.py;StrataProgress.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="AngleSharp" Version="1.11.0" />
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
