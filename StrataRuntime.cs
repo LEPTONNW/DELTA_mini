@@ -25,6 +25,7 @@ internal static class StrataRuntime
     private static readonly (string Suffix, string ComputeCapability)[] SupportedGpus =
     [
         ("RTX 2080 Ti", "7.5"),
+        ("RTX 3070", "8.6"),
         ("RTX 3080", "8.6"),
         ("RTX 3090", "8.6"),
         ("RTX 4060", "8.9"),
@@ -116,6 +117,11 @@ internal static class StrataRuntime
             "--query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version",
             "--format=csv,noheader,nounits").ConfigureAwait(false) : null;
 
+        return ParseSupportedGpus(output, minimumDriver);
+    }
+
+    private static IReadOnlyList<ServingGpu> ParseSupportedGpus(string? output, Version minimumDriver)
+    {
         var gpus = new List<ServingGpu>();
         foreach (string line in (output ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
