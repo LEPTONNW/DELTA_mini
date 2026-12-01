@@ -14,15 +14,15 @@ public partial class ModelDownloadWindow : Window
     private readonly CancellationToken _ownerToken;
     private CancellationTokenSource? _download;
 
-    internal ModelDownloadWindow(Window owner, BuiltInModel model, CancellationToken ownerToken)
+    internal ModelDownloadWindow(Window owner, string modelName, ModelAsset[] assets, CancellationToken ownerToken)
     {
         InitializeComponent();
         Owner = owner;
         _ownerToken = ownerToken;
         _directory = BuiltInModels.Directory;
-        _assets = model.Assets;
+        _assets = assets;
         _rows = _assets.ToDictionary(asset => asset, asset => new DownloadRow(asset, _directory));
-        ModelTitle.Text = model.Name;
+        ModelTitle.Text = modelName;
         DirectoryText.Text = _directory;
         Files.ItemsSource = _rows.Values;
         long bytesNeeded = _assets.Where(asset => !asset.IsInstalled(_directory)).Sum(asset => asset.Size - asset.PartialBytes(_directory));

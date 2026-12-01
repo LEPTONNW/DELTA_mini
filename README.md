@@ -30,9 +30,11 @@ DELTA MINI는 Windows에서 Inkling-2-Mini 모델을 실행하는 WPF 앱입니�
 | Inkling-2-Mini-SQ15 | SQ-15 Strata · [SQ-10/15/20 Heretic ARA](https://huggingface.co/RoundRobin237/Inkling-2-Mini-SQ-10-15-20-Heretic-ARA) |
 | Inkling-2-Mini-SQ20 | SQ-20 Strata · [SQ-10/15/20 Heretic ARA](https://huggingface.co/RoundRobin237/Inkling-2-Mini-SQ-10-15-20-Heretic-ARA) |
 
-처음에는 실행 파일 옆 `models` 폴더가 비어 있습니다. 선택한 본 모델과 공용 [DFlash2](https://huggingface.co/strata-engine/Inkling-2-Mini-DFlash2), [Vision v2](https://huggingface.co/strata-engine/Inkling-2-Mini-Strata)를 필요할 때 받습니다. 창에서 파일별 진행률을 확인할 수 있습니다. 중단한 다운로드는 이어받을 수 있으며, 받은 파일은 SHA-256을 검증한 뒤 사용합니다.
+처음에는 실행 파일 옆 `models` 폴더가 비어 있습니다. 선택한 본 모델과 공용 [Vision v2](https://huggingface.co/strata-engine/Inkling-2-Mini-Strata)를 필요할 때 받습니다. [DFlash2](https://huggingface.co/strata-engine/Inkling-2-Mini-DFlash2)는 해당 모드를 선택했을 때 받습니다. 창에서 파일별 진행률을 확인할 수 있습니다. 중단한 다운로드는 이어받을 수 있으며, 받은 파일은 SHA-256을 검증한 뒤 사용합니다.
 
 보유한 Inkling-2-Mini GGUF 또는 Strata 모델은 **수동 지정**으로 등록할 수 있습니다. 파일 헤더로 내장 초안과 비전을 감지하며 별도 MTP·DFlash2·비전 파일을 직접 지정할 수도 있습니다. 파일과 모델의 조건은 각각의 배포 페이지에서 확인할 수 있습니다.
+
+**추측 디코딩** 메뉴에는 선택한 모델에서 사용할 수 있는 모드가 표시됩니다. SQ10·SQ15·SQ20은 **DFlash2**, **D-Spark**, **꺼짐**을 지원하고, 기본 IQ2·IQ3은 **DFlash2**와 **꺼짐**을 지원합니다. D-Spark는 SQ 모델에 내장된 초안기를 사용합니다. DFlash2의 GPU 배치는 Strata가 가용 VRAM을 보고 결정합니다.
 
 ## 로컬 홈페이지와 OpenAI 호환 API
 

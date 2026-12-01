@@ -15,11 +15,17 @@ internal sealed record ModelAsset(string Label, string FileName, Uri Address, lo
     }
 }
 
-internal sealed record BuiltInModel(string Name, ModelAsset Checkpoint)
+internal sealed record BuiltInModel(string Name, ModelAsset Checkpoint, bool HasEmbeddedDSpark)
 {
     public string FilePath => Checkpoint.PathIn(BuiltInModels.Directory);
     public string Details => $"{FilePath}{Environment.NewLine}Strata · {Checkpoint.Size / 1e9:0.00} GB";
-    internal ModelAsset[] Assets => [Checkpoint, BuiltInModels.DFlash2, BuiltInModels.Vision];
+    internal IReadOnlyList<DraftOption> DraftOptions => HasEmbeddedDSpark
+        ? [new(DraftMode.DFlash2), new(DraftMode.Mtp), DraftOption.Off]
+        : [new(DraftMode.DFlash2), DraftOption.Off];
+
+    internal ModelAsset[] AssetsFor(DraftMode draft) => draft == DraftMode.DFlash2
+        ? [Checkpoint, BuiltInModels.DFlash2, BuiltInModels.Vision]
+        : [Checkpoint, BuiltInModels.Vision];
 }
 
 internal static class BuiltInModels
@@ -44,14 +50,14 @@ internal static class BuiltInModels
         Create("IQ3", IqRelease, "Inkling-2-Mini-IQ3_S-Heretic-ARA.strata",
             12819070976, "460b7686b84e2fd5cd56db353c46e29c4664e0de7bb14990923d4366f3f460e5"),
         Create("SQ10", SqRelease, "Inkling-2-Mini-Local-SQ-10-ARA.strata",
-            10475679744, "2a3e52bf1825707189073d20e11986cbcabed008f24ef44f3c47565c6de89948"),
+            10475679744, "2a3e52bf1825707189073d20e11986cbcabed008f24ef44f3c47565c6de89948", hasEmbeddedDSpark: true),
         Create("SQ15", SqRelease, "Inkling-2-Mini-Local-SQ-15-ARA.strata",
-            14352482304, "ee3d58232e99146375edb57dc9e18d205c3f39fa62c070d30b70170f820bb81a"),
+            14352482304, "ee3d58232e99146375edb57dc9e18d205c3f39fa62c070d30b70170f820bb81a", hasEmbeddedDSpark: true),
         Create("SQ20", SqRelease, "Inkling-2-Mini-Local-SQ-20-ARA.strata",
-            19350822912, "7a32a615b2d4f7983ec59456ab4ec842295c5aea6851f9c2adfd292bee3633f0")
+            19350822912, "7a32a615b2d4f7983ec59456ab4ec842295c5aea6851f9c2adfd292bee3633f0", hasEmbeddedDSpark: true)
     ];
 
-    private static BuiltInModel Create(string profile, string release, string fileName, long size, string sha256) =>
+    private static BuiltInModel Create(string profile, string release, string fileName, long size, string sha256, bool hasEmbeddedDSpark = false) =>
         new($"Inkling-2-Mini-{profile}", new ModelAsset("본 모델", fileName,
-            new Uri($"https://huggingface.co/{release}/{fileName}"), size, sha256));
+            new Uri($"https://huggingface.co/{release}/{fileName}"), size, sha256), hasEmbeddedDSpark);
 }

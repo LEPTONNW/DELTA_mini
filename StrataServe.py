@@ -73,6 +73,23 @@ def enforce_prefill_chunk(server, policy):
     server.StrataEngine = PrefillEngine
 
 
+def report_explicit_dspark(server):
+    describe_draft = server.inkling_kind.drafting_info
+
+    def drafting_info(args, info=None, log_text=None):
+        result = describe_draft(args, info, log_text)
+        if any(option == "--draft" and value == "dspark" for option, value in zip(args, args[1:])):
+            # This engine reports both draft algorithms as dspark. Control otherwise labels both DFlash2.
+            native = (info or {}).get("drafting")
+            if native == "dspark":
+                result["drafting"] = "dspark"
+            elif native == "off":
+                result["drafting_note"] = "The engine started without D-Spark. See its log for details."
+        return result
+
+    server.inkling_kind.drafting_info = drafting_info
+
+
 def serve_with_openai_alias(server, arguments, settings):
     primary_serve = server.serve
     alias = None
@@ -123,6 +140,8 @@ def main():
         )
         convert_files(raw / "tokenizer.hf.json", raw / "chat_template.jinja", tokenizer)
     enforce_prefill_chunk(server, profile["prefill"])
+    if profile.get("env", {}).get("STRATA_INK_DRAFTER") == "dspark":
+        report_explicit_dspark(server)
     install_progress_logs(server, InklingOutputParser)
     return serve_with_openai_alias(server, sys.argv[2:], profile["openai_alias"])
 

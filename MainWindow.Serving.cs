@@ -22,6 +22,7 @@ public partial class MainWindow
     private bool _preparingModel;
     private bool _refreshingServingGpus;
     private bool _lowVramForSpeculativeDecoding;
+    private DraftMode SelectedDraft => DraftComboBox.SelectedValue is DraftMode mode ? mode : DraftMode.Off;
 
     private void ServingGpuComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -29,9 +30,27 @@ public partial class MainWindow
             UpdateSpeculativeDecodingTip(showOnLowVramSelection: true);
     }
 
-    private void SpeculativeDecodingToggle_Click(object sender, RoutedEventArgs e)
+    private void RefreshDraftChoices()
     {
-        if (SpeculativeDecodingToggle.IsChecked == true && _lowVramForSpeculativeDecoding)
+        if (DraftComboBox is null)
+            return;
+
+        var model = ModelComboBox.SelectedItem;
+        IReadOnlyList<DraftOption> options = model switch
+        {
+            BuiltInModel builtIn => builtIn.DraftOptions,
+            LocalModel local => local.DraftOptions,
+            _ => [DraftOption.Off]
+        };
+        DraftComboBox.ItemsSource = options;
+        DraftComboBox.SelectedValue = model is LocalModel registered ? registered.Draft : options[0].Mode;
+    }
+
+    private void DraftComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SpeculativeDecodingTipText is null)
+            return;
+        if (SelectedDraft != DraftMode.Off && _lowVramForSpeculativeDecoding && _server is null && !_preparingModel)
             ShowSpeculativeDecodingTip();
         else
             CloseSpeculativeDecodingTip();
@@ -48,12 +67,12 @@ public partial class MainWindow
         bool becameLowVram = lowVram && !_lowVramForSpeculativeDecoding;
         _lowVramForSpeculativeDecoding = lowVram;
         string help = lowVram
-            ? "VRAM 8GB 이하에서는 추측 디코딩을 켜면 오히려 느려질 수 있습니다. 응답이 느리면 토글을 끄고 서버를 다시 시작해 보세요."
-            : "켜두면 등록된 DFlash2 또는 MTP를 서버 시작 시 사용합니다.";
+            ? "VRAM 8GB 이하에서는 추측 디코딩이 느려질 수 있습니다. 응답이 느리면 꺼짐을 선택해 다시 시작하세요."
+            : "등록된 모델에서 사용할 수 있는 초안기를 선택합니다. 설정은 서버 시작 시 적용됩니다.";
         SpeculativeDecodingTipText.Text = help;
-        AutomationProperties.SetHelpText(SpeculativeDecodingToggle, help);
+        AutomationProperties.SetHelpText(DraftComboBox, help);
 
-        if (showOnLowVramSelection && becameLowVram && _server is null && !_preparingModel && SpeculativeDecodingToggle.IsChecked == true)
+        if (showOnLowVramSelection && becameLowVram && _server is null && !_preparingModel && SelectedDraft != DraftMode.Off)
             ShowSpeculativeDecodingTip();
         else if (!lowVram || _server is not null || _preparingModel)
             CloseSpeculativeDecodingTip();
@@ -62,7 +81,7 @@ public partial class MainWindow
     private void ShowSpeculativeDecodingTip()
     {
         _speculativeDecodingTipTimer.Stop();
-        SpeculativeDecodingTip.PlacementTarget = SpeculativeDecodingToggle;
+        SpeculativeDecodingTip.PlacementTarget = DraftComboBox;
         SpeculativeDecodingTip.IsOpen = true;
         _speculativeDecodingTipTimer.Start();
     }
@@ -151,13 +170,17 @@ public partial class MainWindow
             return;
         }
         string? selectedGpuUuid = (ServingGpuComboBox.SelectedItem as ServingGpuChoice)?.Uuid;
-        bool useDraft = SpeculativeDecodingToggle.IsChecked == true;
+        DraftMode draft = SelectedDraft;
         var builtIn = ModelComboBox.SelectedItem as BuiltInModel;
-        var model = builtIn is null ? ModelComboBox.SelectedItem as LocalModel : await PrepareBuiltInModelAsync(builtIn);
+        var model = builtIn is null ? ModelComboBox.SelectedItem as LocalModel : await PrepareBuiltInModelAsync(builtIn, draft);
         if (model is null)
             return;
 
-        var launchModel = useDraft ? model : model with { Draft = DraftMode.Off, DraftPath = null };
+        if (model.WithDraft(draft) is not { } launchModel)
+        {
+            AppendLog($"서버 시작 실패 · {model.Name}에서 선택한 초안기를 사용할 수 없습니다.");
+            return;
+        }
         var server = _server = new LocalModelServer(launchModel);
         var token = server.Token;
         UpdateServerControls();
@@ -197,16 +220,17 @@ public partial class MainWindow
         }
     }
 
-    private async Task<LocalModel?> PrepareBuiltInModelAsync(BuiltInModel model)
+    private async Task<LocalModel?> PrepareBuiltInModelAsync(BuiltInModel model, DraftMode draft)
     {
         var token = _monitorLifetime.Token;
         _preparingModel = true;
         UpdateServerControls();
         try
         {
-            if (model.Assets.Any(asset => !asset.IsInstalled(BuiltInModels.Directory)))
+            var assets = model.AssetsFor(draft);
+            if (assets.Any(asset => !asset.IsInstalled(BuiltInModels.Directory)))
             {
-                var dialog = new ModelDownloadWindow(this, model, token);
+                var dialog = new ModelDownloadWindow(this, model.Name, assets, token);
                 if (dialog.ShowDialog() != true)
                 {
                     if (!token.IsCancellationRequested)
@@ -336,7 +360,7 @@ public partial class MainWindow
             (active || ModelComboBox.SelectedItem is LocalModel or BuiltInModel);
         BrowseModelButton.IsEnabled = ModelComboBox.IsEnabled = canConfigure;
         ServingGpuComboBox.IsEnabled = canConfigure;
-        SpeculativeDecodingToggle.IsEnabled = canConfigure;
+        DraftComboBox.IsEnabled = canConfigure && DraftComboBox.Items.Count > 1;
         UpdateSpeculativeDecodingTip();
         BrowserButton.IsEnabled = _serverReady;
         OpenAiEndpointText.Text = _serverReady && _server is { } server ? server.ApiAddress.AbsoluteUri : "OpenAI API 대기 중";

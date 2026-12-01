@@ -81,9 +81,9 @@ public partial class ManualModelWindow : Window
         if (_inspection is not { } source || Choice is not (DraftChoice.MtpFile or DraftChoice.DFlash2File))
             return;
         bool mtp = Choice == DraftChoice.MtpFile;
-        string? path = Pick(mtp ? "MTP 파일 선택" : "DFlash2 파일 선택", mtp
-            ? "MTP 모델 (*.gguf;*.strata;*.safetensors)|*.gguf;*.strata;*.safetensors"
-            : "DFlash2 모델 (*.safetensors;*.df2;*.df2p;*.bin;*.pack;*.gguf;*.strata)|*.safetensors;*.df2;*.df2p;*.bin;*.pack;*.gguf;*.strata",
+        string? path = Pick(mtp ? "D-Spark/MTP 파일 선택" : "DFlash2 파일 선택", mtp
+            ? "D-Spark/MTP 모델 (*.gguf;*.safetensors)|*.gguf;*.safetensors"
+            : "DFlash2 모델 (*.safetensors)|*.safetensors",
             _manualDraft ?? source.Path);
         if (path is not null)
             await ReadSidecarAsync(path, source.Path, mtp ? ModelFeatures.Mtp : ModelFeatures.DFlash2,
@@ -156,13 +156,18 @@ public partial class ManualModelWindow : Window
               (candidate.Info.IsInkling && candidate.Info.NeedsUnifiedLoader ? " · 단일 GPU 옵션 --layer-split off" : "");
 
         bool manualDraft = Choice is DraftChoice.MtpFile or DraftChoice.DFlash2File;
+        bool canPickDraft = candidate?.Info.IsInkling == true &&
+            (Choice != DraftChoice.MtpFile || candidate.Info.Format == ModelFormat.Gguf);
+        bool draftReady = _manualDraft is not null && _manualDraft == candidate?.DraftPath;
         string? draftPath = manualDraft ? _manualDraft : candidate?.DraftPath;
         DraftFileRow.Visibility = manualDraft || draftPath is not null ? Visibility.Visible : Visibility.Collapsed;
         DraftPath.Text = draftPath ?? "";
         DraftPath.ToolTip = DraftPath.Text;
         PickDraft.Visibility = manualDraft ? Visibility.Visible : Visibility.Collapsed;
         DraftStatus.Text = candidate is null ? "본 모델 선택 후 초안 기능을 확인합니다."
-            : manualDraft && draftPath is null ? "별도 초안 파일을 선택하세요."
+            : manualDraft && !candidate.Info.IsInkling ? "별도 초안 파일은 Inkling 본 모델에서 선택할 수 있습니다."
+            : manualDraft && !canPickDraft ? "별도 D-Spark/MTP 파일은 Inkling GGUF에서 선택할 수 있습니다."
+            : manualDraft && !draftReady ? "별도 초안 파일을 선택하세요."
             : candidate.DraftLabel;
         VisionPath.Text = candidate?.VisionPath ?? "";
         VisionPath.ToolTip = VisionPath.Text;
@@ -171,10 +176,10 @@ public partial class ManualModelWindow : Window
 
         PickMain.IsEnabled = !_busy;
         DraftChoiceBox.IsEnabled = _inspection is not null && !_busy;
-        PickDraft.IsEnabled = DraftChoiceBox.IsEnabled;
+        PickDraft.IsEnabled = DraftChoiceBox.IsEnabled && canPickDraft;
         PickVision.IsEnabled = DraftChoiceBox.IsEnabled;
         ClearVision.IsEnabled = DraftChoiceBox.IsEnabled && _manualVision is not null;
-        Confirm.IsEnabled = DraftChoiceBox.IsEnabled && (!manualDraft || draftPath is not null);
+        Confirm.IsEnabled = DraftChoiceBox.IsEnabled && (!manualDraft || draftReady);
     }
 
     private void Confirm_Click(object sender, RoutedEventArgs e)
@@ -183,7 +188,7 @@ public partial class ManualModelWindow : Window
             return;
         LocalModel model = _inspection.Select(Choice, _manualDraft, _manualVision);
         if (!File.Exists(model.FilePath) ||
-            (Choice is DraftChoice.MtpFile or DraftChoice.DFlash2File && model.DraftPath is null) ||
+            (Choice is DraftChoice.MtpFile or DraftChoice.DFlash2File && (_manualDraft is null || model.DraftPath != _manualDraft)) ||
             (model.DraftPath is not null && !File.Exists(model.DraftPath)) ||
             (model.VisionPath is not null && !File.Exists(model.VisionPath)))
         {

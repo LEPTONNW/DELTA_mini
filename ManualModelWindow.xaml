@@ -56,7 +56,7 @@
                               AutomationProperties.LabeledBy="{Binding ElementName=DraftLabel}"
                               SelectionChanged="DraftChoiceBox_SelectionChanged">
                         <ComboBoxItem Content="자동 감지"/>
-                        <ComboBoxItem Content="MTP 파일"/>
+                        <ComboBoxItem Content="D-Spark/MTP 파일"/>
                         <ComboBoxItem Content="DFlash2 파일"/>
                         <ComboBoxItem Content="끄기"/>
                     </ComboBox>

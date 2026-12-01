@@ -155,46 +155,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="ServingToggle" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
-            <Setter Property="Background" Value="{StaticResource InputBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="ToggleFrame" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1,1,3,1"
-                                Padding="{TemplateBinding Padding}">
-                            <DockPanel LastChildFill="True">
-                                <TextBlock x:Name="ToggleState" DockPanel.Dock="Right" Text="꺼짐"
-                                           Foreground="{StaticResource MutedBrush}" FontWeight="Bold"
-                                           VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                <ContentPresenter VerticalAlignment="Center"/>
-                            </DockPanel>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="ToggleFrame" Property="Background" Value="#17272B"/>
-                                <Setter TargetName="ToggleState" Property="Text" Value="켜짐"/>
-                                <Setter TargetName="ToggleState" Property="Foreground" Value="{StaticResource CyanBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ToggleFrame" Property="BorderBrush" Value="{StaticResource CyanBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ToggleFrame" Property="BorderBrush" Value="{StaticResource CyanBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ToggleFrame" Property="Opacity" Value="0.65"/>
-                                <Setter Property="Cursor" Value="Arrow"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <Style x:Key="ScrollPage" TargetType="RepeatButton">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Template">
@@ -346,19 +306,26 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                     </Grid>
-                    <ToggleButton x:Name="SpeculativeDecodingToggle" Grid.Row="6" Grid.ColumnSpan="2"
-                                  Content="추측 디코딩 가속" IsChecked="True" Style="{StaticResource ServingToggle}"
-                                  Click="SpeculativeDecodingToggle_Click"
+                    <DockPanel Grid.Row="6" Grid.ColumnSpan="2">
+                        <TextBlock DockPanel.Dock="Left" Margin="0,0,10,0" Style="{StaticResource FieldLabel}" Text="추측 디코딩"/>
+                        <ComboBox x:Name="DraftComboBox" Style="{StaticResource PanelPicker}"
+                                  SelectedValuePath="Mode" AutomationProperties.Name="추측 디코딩 가속 선택"
+                                  SelectionChanged="DraftComboBox_SelectionChanged"
                                   ToolTipService.InitialShowDelay="300" ToolTipService.ShowDuration="9000"
                                   ToolTipService.ShowOnDisabled="True">
-                        <ToggleButton.ToolTip>
-                            <ToolTip x:Name="SpeculativeDecodingTip"
-                                     Placement="Top"
-                                     AutomationProperties.Name="추측 디코딩 가속 안내">
-                                <TextBlock x:Name="SpeculativeDecodingTipText" Width="245" TextWrapping="Wrap"/>
-                            </ToolTip>
-                        </ToggleButton.ToolTip>
-                    </ToggleButton>
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Label}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                            <ComboBox.ToolTip>
+                                <ToolTip x:Name="SpeculativeDecodingTip" Placement="Top"
+                                         AutomationProperties.Name="추측 디코딩 가속 안내">
+                                    <TextBlock x:Name="SpeculativeDecodingTipText" Width="245" TextWrapping="Wrap"/>
+                                </ToolTip>
+                            </ComboBox.ToolTip>
+                        </ComboBox>
+                    </DockPanel>
                     <Grid Grid.Row="8" Grid.ColumnSpan="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

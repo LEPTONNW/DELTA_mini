@@ -37,6 +37,8 @@ public partial class MainWindow : Window
         _speculativeDecodingTipTimer.Tick += (_, _) => CloseSpeculativeDecodingTip();
         ServingGpuComboBox.ItemsSource = new[] { AutomaticGpu };
         ServingGpuComboBox.SelectedItem = AutomaticGpu;
+        RefreshDraftChoices();
+        UpdateServerControls();
         Loaded += Window_Loaded;
     }
 
@@ -152,6 +154,7 @@ public partial class MainWindow : Window
         else if (ModelComboBox.SelectedItem is BuiltInModel builtIn)
             AppendLog($"모델 선택 · {builtIn.Name}");
 
+        RefreshDraftChoices();
         UpdateServerControls();
     }
 
