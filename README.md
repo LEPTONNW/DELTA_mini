@@ -40,6 +40,8 @@ v0.1.2 이하에서 v0.1.2.1로 올릴 때는 ZIP을 한 번 직접 내려받습
 
 VRAM 10GB 이하 GPU를 직접 선택하거나, GPU 자동 선택에서 서빙 가능한 GPU가 모두 10GB 이하이면 추측 디코딩을 기본으로 **꺼짐**에 둡니다. 필요하면 메뉴에서 초안기를 직접 선택할 수 있습니다.
 
+서빙에 실제로 선택된 GPU의 총 VRAM이 11GiB 이하면 모든 모델에 **K4V4**(K·V 모두 INT4)를 적용합니다. 11GiB를 초과하면 **K8V4**(K INT8, V INT4)를 사용합니다. 시작 시 **DATA STREAM**에서 적용된 형식을 확인할 수 있습니다.
+
 ## 로컬 홈페이지와 OpenAI 호환 API
 
 | 사용처 | 기본 주소 |
@@ -84,13 +86,16 @@ Invoke-RestMethod "$base/chat/completions" -Method Post -ContentType 'applicatio
 
 ```powershell
 .\Prepare-Strata.ps1
-dotnet publish .\DELTA_mini.csproj -c Release -r win-x64 --self-contained true
 ```
 
-수정 엔진까지 다시 빌드하려면 [원본 Strata 저장소](https://github.com/Niko1221/Strata)를 복제한 뒤, `dotnet publish` 전에 다음 명령을 실행합니다. 스크립트가 고정 커밋 `8db8753d5585`에 패치를 적용합니다. 이 단계에는 Visual Studio C++ 빌드 도구와 CUDA 13 Toolkit이 필요합니다.
+11GiB 이하 GPU를 지원하는 배포본에는 수정 엔진이 필요합니다. [원본 Strata 저장소](https://github.com/Niko1221/Strata)를 복제한 뒤 다음 명령을 실행합니다. 스크립트가 고정 커밋 `8db8753d5585`에 RAM 캐시와 [K4V4 패치](InklingK4V4.patch)를 적용합니다. 이 단계에는 Visual Studio C++ 빌드 도구와 CUDA 13 Toolkit이 필요합니다.
 
 ```powershell
 .\Build-InklingRamCache.ps1 -StrataSource '<Strata 체크아웃 경로>' -CudaToolkit '<CUDA 13 Toolkit 경로>'
+```
+
+```powershell
+dotnet publish .\DELTA_mini.csproj -c Release -r win-x64 --self-contained true
 ```
 
 업데이트 배포 시 `DELTA_mini.csproj`의 `Version`과 GitHub 릴리스 태그를 맞춥니다. 태그 형식은 `vX.Y.Z` 또는 `vX.Y.Z.W`를 지원합니다. 자체 포함 배포 폴더를 `DELTA-mini/`라는 최상위 디렉터리로 담은 `DELTA-MINI-win-x64.zip`을 정식 릴리스의 에셋으로 첨부합니다. 앱은 GitHub가 제공하는 ZIP의 SHA-256으로 다운로드를 검증합니다.

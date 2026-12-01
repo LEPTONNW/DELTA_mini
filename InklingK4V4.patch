@@ -1,0 +1,572 @@
+diff --git a/engine/src/inkling2/ink_batch.h b/engine/src/inkling2/ink_batch.h
+--- a/engine/src/inkling2/ink_batch.h
++++ b/engine/src/inkling2/ink_batch.h
+@@ -18,6 +18,7 @@
+     FP8_E4M3 = 1, // 16 KiB/tok Global (64 MiB per 4K slot!), 80 MiB max SWA-1024 -> 64 slots fit in 16-32 GB GPU!
+     K8V8     = 2, // 16.5 KiB/tok Global: symmetric INT8 K & INT8 V with per-64 FP16 scales (#6520 / @merbanan)
+     K8V4     = 3, // 12.75 KiB/tok Global: symmetric INT8 K + 4-bit asymmetric V with per-64 FP16 scale & min (#6520 / @merbanan)
++    K4V4     = 4, // CUDA: packed signed 4-bit K and V with FP32 per-head scales
+ };
+ 
+ inline const char* kv_dtype_name(KvDtype dt) noexcept {
+@@ -26,14 +27,14 @@
+         case KvDtype::FP8_E4M3: return "fp8";
+         case KvDtype::K8V8:     return "k8v8";
+         case KvDtype::K8V4:     return "k8v4";
++        case KvDtype::K4V4:     return "k4v4";
+         default:                return "fp16";
+     }
+ }
+ 
+-// Integer quantized KV modes (K8V8/K8V4) have dedicated storage on CPU and CUDA;
+-// HIP, Metal, and SYCL pools currently allocate FP16/FP8 pages only and reject integer modes at init (#6681).
++// CUDA supports all integer formats. CPU supports K8V8/K8V4; HIP, Metal and SYCL reject integer modes.
+ inline bool kv_dtype_is_int_quant(KvDtype dt) noexcept {
+-    return dt == KvDtype::K8V8 || dt == KvDtype::K8V4;
++    return dt == KvDtype::K8V8 || dt == KvDtype::K8V4 || dt == KvDtype::K4V4;
+ }
+ 
+ // ---- Scalar FP16 / BF16 / FP8 E4M3FN conversion helpers (portable across CPU & GPU host prep) ----
+@@ -147,6 +148,7 @@
+     if (kv_dtype == KvDtype::FP8_E4M3) kv_tok_bytes = 2u * kv_dim;
+     else if (kv_dtype == KvDtype::K8V8) kv_tok_bytes = 2u * kv_dim + 2u * (kv_dim / 64u) * 2u;
+     else if (kv_dtype == KvDtype::K8V4) kv_tok_bytes = kv_dim + (kv_dim / 2u) + (kv_dim / 64u) * 2u + (kv_dim / 64u) * 4u;
++    else if (kv_dtype == KvDtype::K4V4) kv_tok_bytes = kv_dim + 2u * 8u * sizeof(float);
+     SlotMemBudget b;
+     b.swa_kv_bytes    = 40u * swa_len * kv_tok_bytes;
+     b.global_kv_bytes = 8u * static_cast<size_t>(max_ctx) * kv_tok_bytes;
+diff --git a/engine/src/inkling2/ink_main.cpp b/engine/src/inkling2/ink_main.cpp
+--- a/engine/src/inkling2/ink_main.cpp
++++ b/engine/src/inkling2/ink_main.cpp
+@@ -1019,9 +1019,10 @@
+             else if (kv == "fp16" || kv == "f16") { cfg.bopts.kv_dtype = KvDtype::FP16; cfg.bopts.kv_dtype_auto = false; }
+             else if (kv == "k8v8" || kv == "i8" || kv == "q8") { cfg.bopts.kv_dtype = KvDtype::K8V8; cfg.bopts.kv_dtype_auto = false; }
+             else if (kv == "k8v4") { cfg.bopts.kv_dtype = KvDtype::K8V4; cfg.bopts.kv_dtype_auto = false; }
++            else if (kv == "k4v4") { cfg.bopts.kv_dtype = KvDtype::K4V4; cfg.bopts.kv_dtype_auto = false; }
+             else if (kv == "auto") { cfg.bopts.kv_dtype_auto = true; }
+             else {
+-                fprintf(stderr, "unknown --kv value '%s' (expected: auto, fp8, fp16, k8v8, k8v4)\n", kv.c_str());
++                fprintf(stderr, "unknown --kv value '%s' (expected: auto, fp8, fp16, k8v8, k8v4, k4v4)\n", kv.c_str());
+                 std::exit(2);
+             }
+         } else if (a == "--kv-offload") {
+@@ -1111,11 +1112,11 @@
+                    "  --version\n"
+                    "  --info PATH [--vision VISION] [--dspark PATH]\n"
+                    "  --export-tokenizer PATH OUT_DIR\n"
+-                   "  --selfcheck [--native PATH] [--verify-hash] [--cpu] [--gpu N] [--gpus 1|2] [--kv auto|fp16|fp8|k8v8|k8v4]\n"
+-                   "  --bench --native PATH [--parallel 1..64] [--gpu N] [--gpus 1..4] [--layer-split auto|K1,K2,...] [--ep-split F] [--vram-experts-gb F] [--ram-experts-gb F] [--ssd-experts] [--vram-reserve-mib N] [--cpu-threads N] [--kv auto|fp16|fp8|k8v8|k8v4] [--kv-offload auto|on|off] [--prompt-len N] [--gen N]\n"
++                   "  --selfcheck [--native PATH] [--verify-hash] [--cpu] [--gpu N] [--gpus 1|2] [--kv auto|fp16|fp8|k8v8|k8v4|k4v4]\n"
++                   "  --bench --native PATH [--parallel 1..64] [--gpu N] [--gpus 1..4] [--layer-split auto|K1,K2,...] [--ep-split F] [--vram-experts-gb F] [--ram-experts-gb F] [--ssd-experts] [--vram-reserve-mib N] [--cpu-threads N] [--kv auto|fp16|fp8|k8v8|k8v4|k4v4] [--kv-offload auto|on|off] [--prompt-len N] [--gen N]\n"
+                    "  --turbo | --turbo-max   opt-in router tail skip presets (answers differ slightly; CUDA and HIP; see docs/INKLING_TURBO.md)\n"
+                    "  --kld-eval REF.bin --native PATH\n"
+-                   "  --serve --native PATH [--vision VISION] [--vision-reader auto|gpu|cpu] [--vision-idle-s N] [--dspark PATH] [--max-context N] [--parallel 1..64] [--gpu N] [--gpus 1..4] [--layer-split auto|K1,K2,...] [--kv auto|fp16|fp8|k8v8|k8v4] [--kv-offload auto|on|off] [--draft auto|dspark|off]\n",
++                   "  --serve --native PATH [--vision VISION] [--vision-reader auto|gpu|cpu] [--vision-idle-s N] [--dspark PATH] [--max-context N] [--parallel 1..64] [--gpu N] [--gpus 1..4] [--layer-split auto|K1,K2,...] [--kv auto|fp16|fp8|k8v8|k8v4|k4v4] [--kv-offload auto|on|off] [--draft auto|dspark|off]\n",
+                    INKLING_VERSION);
+             return 0;
+         } else {
+diff --git a/engine/src/inkling2/ink_serve.h b/engine/src/inkling2/ink_serve.h
+--- a/engine/src/inkling2/ink_serve.h
++++ b/engine/src/inkling2/ink_serve.h
+@@ -609,13 +609,7 @@
+     if (sl != std::string::npos) base = base.substr(sl + 1);
+ 
+     const int eff_max_ctx = (backend.effective_max_ctx() > 0) ? backend.effective_max_ctx() : cfg.bopts.max_ctx;
+-    const auto kv_str = [&]() -> const char* {
+-        const KvDtype kd = backend.stats().kv_dtype;
+-        if (kd == KvDtype::FP8_E4M3) return "fp8";
+-        if (kd == KvDtype::K8V8)     return "k8v8";
+-        if (kd == KvDtype::K8V4)     return "k8v4";
+-        return "fp16";
+-    }();
++    const char* kv_str = kv_dtype_name(backend.stats().kv_dtype);
+     proto("INFO engine=strata-inkling-%s arch=inkling2_loop backend=%s model=%s layers=%d visits=%d vocab=%d chunk=%d batch_slots=%d slot_read=1 shared_prefix=%d kv_dtype=%s drafter=%s drafting=%s images=%d image_pad=%d parallel=%d ckpt_key=1 vision_reader=%s",
+           cfg.version.c_str(), backend.backend_name(), base.c_str(), c.n_phys, c.n_visits, V, chunk_sz,
+           P, backend.supports_shared_checkpoint() ? 1 : 0, kv_str,
+diff --git a/engine/src/inkling2/ink_cpu_backend.cpp b/engine/src/inkling2/ink_cpu_backend.cpp
+--- a/engine/src/inkling2/ink_cpu_backend.cpp
++++ b/engine/src/inkling2/ink_cpu_backend.cpp
+@@ -146,6 +146,10 @@
+     }
+ 
+     bool init(const InkModelFile& model, const BackendOpts& opts, std::string& err) override {
++        if (opts.kv_dtype == KvDtype::K4V4) {
++            err = "--kv k4v4 requires the CUDA backend";
++            return false;
++        }
+         model_ = &model;
+         opts_ = opts;
+         c_ = model.m.c;
+diff --git a/engine/src/inkling2/cuda/ink_attn.cuh b/engine/src/inkling2/cuda/ink_attn.cuh
+--- a/engine/src/inkling2/cuda/ink_attn.cuh
++++ b/engine/src/inkling2/cuda/ink_attn.cuh
+@@ -22,13 +22,30 @@
+ 
+ namespace strata::ink {
+ 
+-// ---- KV Cache Representation (Native GPU FP16, FP8 E4M3, K8V8 INT8, and K8V4 INT8/INT4!) ----
++// CUDA KV formats. K4V4 stores two signed 4-bit values per byte for both tensors.
+ enum class InkKvDtype : int {
+     FP16 = 0,
+     FP8  = 1,
+     K8V8 = 2,
+     K8V4 = 3,
++    K4V4 = 4,
+ };
++
++__host__ __device__ constexpr bool ink_kv_is_packed4(InkKvDtype format, bool key) noexcept {
++    return format == InkKvDtype::K4V4 || (format == InkKvDtype::K8V4 && !key);
++}
++
++constexpr size_t ink_kv_tensor_bytes(InkKvDtype format, size_t elements, bool key) noexcept {
++    if (format == InkKvDtype::FP16) return elements * sizeof(__half);
++    return ink_kv_is_packed4(format, key) ? elements / 2 : elements;
++}
++
++constexpr size_t ink_kv_position_bytes(InkKvDtype format) noexcept {
++    const size_t scales = format == InkKvDtype::FP16 ? 0 : 2 * kInkKVHeads * sizeof(float);
++    return ink_kv_tensor_bytes(format, kInkKVDim, true) + ink_kv_tensor_bytes(format, kInkKVDim, false) + scales;
++}
++
++static_assert(ink_kv_position_bytes(InkKvDtype::K4V4) == 1088);
+ 
+ // Per-visit KV cache descriptor passed by value to attention kernels (CUDA-Graph friendly!)
+ // Supports zero-copy Host KV Offloading: global tokens [0..dev_cap-1] live in VRAM and [dev_cap..cap_pos-1]
+@@ -36,8 +53,8 @@
+ struct InkKvVisitDesc {
+     __half*  k_f16;      // [max_slots, dev_cap, 8, 128] (kv_fmt == 0)
+     __half*  v_f16;
+-    uint8_t* k_f8;       // [max_slots, dev_cap, 8, 128] (FP8 E4M3 / K8V8 int8 / K8V4 int8)
+-    uint8_t* v_f8;       // [max_slots, dev_cap, 8, 128] (FP8 / K8V8) or [max_slots, dev_cap, 8, 64] (K8V4 packed 4-bit)
++    uint8_t* k_f8;       // [max_slots, dev_cap, 8, 128] or 64 bytes per head when packed
++    uint8_t* v_f8;       // same shape, with the width determined independently
+     float*   k_sc;       // [max_slots, dev_cap, 8] per-head FP32 scale
+     float*   v_sc;
+     __half*  h_k_f16;    // Mapped pinned host K [max_slots, host_cap, 8, 128] (global visits only)
+@@ -50,10 +67,23 @@
+     int      dev_cap;    // Global: VRAM-resident prefix [0..dev_cap-1]; 0 when 100% host-offloaded
+     int      host_cap;   // Global: mapped pinned host tail [dev_cap..dev_cap+host_cap-1]; 0 when VRAM-only
+     bool     is_swa;
+-    uint8_t  kv_fmt;     // 0=FP16, 1=FP8, 2=K8V8, 3=K8V4
++    uint8_t  kv_fmt;     // InkKvDtype
+ };
+ 
+-// Unified inline 4-dim KV loader for all 4 formats (FP16 / FP8 / K8V8 / K8V4) + transparent Host KV Offload!
++__device__ __forceinline__ float ink_q4_element(const uint8_t* p, size_t element, float scale) {
++    const uint8_t packed = p[element / 2];
++    return (static_cast<int>((packed >> ((element & 1u) * 4u)) & 0xFu) - 8) * scale;
++}
++
++__device__ __forceinline__ float4 ink_q4_load4(const uint8_t* p, size_t element, float scale) {
++    const uint16_t packed = *reinterpret_cast<const uint16_t*>(p + element / 2);
++    return make_float4((static_cast<int>(packed & 0xFu) - 8) * scale,
++                       (static_cast<int>((packed >> 4) & 0xFu) - 8) * scale,
++                       (static_cast<int>((packed >> 8) & 0xFu) - 8) * scale,
++                       (static_cast<int>(packed >> 12) - 8) * scale);
++}
++
++// Vector KV load for the VRAM prefix and the mapped host tail.
+ __device__ __forceinline__ void ink_kv_load4(
+     const InkKvVisitDesc& kv, int sl, int p_idx, int kh, int lane, float4& kv4, float4& vv4) {
+     const bool use_host = (!kv.is_swa && kv.host_cap > 0 && p_idx >= kv.dev_cap);
+@@ -101,15 +131,14 @@
+         const uint8_t* pv = use_host ? kv.h_v_f8 : kv.v_f8;
+         const float sk = (use_host ? kv.h_k_sc : kv.k_sc)[hbase];
+         const float sv = (use_host ? kv.h_v_sc : kv.v_sc)[hbase];
+-        const uint32_t k4 = *(const uint32_t*)(pk + base);
+-        kv4 = make_float4((float)(int8_t)(k4 & 0xFFu) * sk, (float)(int8_t)((k4 >> 8) & 0xFFu) * sk,
+-                          (float)(int8_t)((k4 >> 16) & 0xFFu) * sk, (float)(int8_t)(k4 >> 24) * sk);
+-        const uint16_t vp = *(const uint16_t*)(pv + hbase * (kInkHeadDim / 2) + (size_t)lane * 2);
+-        const int v0 = (int)(vp & 0xFu) - 8;
+-        const int v1 = (int)((vp >> 4) & 0xFu) - 8;
+-        const int v2 = (int)((vp >> 8) & 0xFu) - 8;
+-        const int v3 = (int)((vp >> 12) & 0xFu) - 8;
+-        vv4 = make_float4((float)v0 * sv, (float)v1 * sv, (float)v2 * sv, (float)v3 * sv);
++        if (ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), true)) {
++            kv4 = ink_q4_load4(pk, base, sk);
++        } else {
++            const uint32_t k4 = *reinterpret_cast<const uint32_t*>(pk + base);
++            kv4 = make_float4((float)(int8_t)(k4 & 0xFFu) * sk, (float)(int8_t)((k4 >> 8) & 0xFFu) * sk,
++                              (float)(int8_t)((k4 >> 16) & 0xFFu) * sk, (float)(int8_t)(k4 >> 24) * sk);
++        }
++        vv4 = ink_q4_load4(pv, base, sv);
+     }
+ }
+ 
+@@ -137,14 +166,14 @@
+         const __nv_fp8_e4m3 qv(fminf(fmaxf(val / sc, -448.0f), 448.0f));
+         dst8[base + tid] = qv.__x;
+         if (tid == 0) dst_sc[hbase] = sc;
+-    } else if (kv.kv_fmt == 2 || is_k) {
++    } else if (!ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), is_k)) {
+         const float sc = am > 0.0f ? (am * (1.0f / 127.0f)) : 1.0f;
+         const float inv = am > 0.0f ? (127.0f / am) : 0.0f;
+         const int8_t qv = (int8_t)max(-127, min(127, __float2int_rn(val * inv)));
+         dst8[base + tid] = (uint8_t)qv;
+         if (tid == 0) dst_sc[hbase] = sc;
+     } else {
+-        // K8V4: V quantized to signed 4-bit [-7..+7] biased by +8 -> [1..15], two dims packed per byte!
++        // Symmetric signed 4-bit [-7, 7], biased by 8 to pack two values per byte.
+         const float sc = am > 0.0f ? (am * (1.0f / 7.0f)) : 1.0f;
+         const float inv = am > 0.0f ? (7.0f / am) : 0.0f;
+         const uint32_t q = (uint32_t)(max(-7, min(7, __float2int_rn(val * inv))) + 8);
+@@ -833,10 +862,9 @@
+                 kf = (float)(int8_t)pk8[base] * pksc[hbase];
+                 vf = (float)(int8_t)pv8[base] * pvsc[hbase];
+             } else {
+-                kf = (float)(int8_t)pk8[base] * pksc[hbase];
+-                const uint8_t pb = pv8[hbase * (kInkHeadDim / 2) + (d >> 1)];
+-                const int qv = (int)((d & 1) ? (pb >> 4) : (pb & 0xFu)) - 8;
+-                vf = (float)qv * pvsc[hbase];
++                kf = ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), true)
++                    ? ink_q4_element(pk8, base, pksc[hbase]) : (float)(int8_t)pk8[base] * pksc[hbase];
++                vf = ink_q4_element(pv8, base, pvsc[hbase]);
+             }
+             kb = pf_cvt_from_f32<true>(kf);
+             vb = pf_cvt_from_f32<true>(vf);
+@@ -853,10 +881,9 @@
+             kf = (float)(int8_t)pk8[base] * pksc[hbase];
+             vf = (float)(int8_t)pv8[base] * pvsc[hbase];
+         } else {
+-            kf = (float)(int8_t)pk8[base] * pksc[hbase];
+-            const uint8_t pb = pv8[hbase * (kInkHeadDim / 2) + (d >> 1)];
+-            const int qv = (int)((d & 1) ? (pb >> 4) : (pb & 0xFu)) - 8;
+-            vf = (float)qv * pvsc[hbase];
++            kf = ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), true)
++                ? ink_q4_element(pk8, base, pksc[hbase]) : (float)(int8_t)pk8[base] * pksc[hbase];
++            vf = ink_q4_element(pv8, base, pvsc[hbase]);
+         }
+         kb = pf_cvt_from_f32<false>(kf);
+         vb = pf_cvt_from_f32<false>(vf);
+diff --git a/engine/src/inkling2/cuda/ink_cuda_backend.cu b/engine/src/inkling2/cuda/ink_cuda_backend.cu
+--- a/engine/src/inkling2/cuda/ink_cuda_backend.cu
++++ b/engine/src/inkling2/cuda/ink_cuda_backend.cu
+@@ -186,6 +186,7 @@
+         if (d == KvDtype::FP8_E4M3) return strata::ink::InkKvDtype::FP8;
+         if (d == KvDtype::K8V8)     return strata::ink::InkKvDtype::K8V8;
+         if (d == KvDtype::K8V4)     return strata::ink::InkKvDtype::K8V4;
++        if (d == KvDtype::K4V4)     return strata::ink::InkKvDtype::K4V4;
+         return strata::ink::InkKvDtype::FP16;
+     };
+     p.cuda_kvd = map_kvd(p.kv_dtype);
+@@ -933,8 +934,9 @@
+                 transfer(kv.k_f16, runner_->host_kv_raw_k[visit], kInkKVDim * sizeof(__half));
+                 transfer(kv.v_f16, runner_->host_kv_raw_v[visit], kInkKVDim * sizeof(__half));
+             } else {
+-                transfer(kv.k_f8, runner_->host_kv_raw_k[visit], kInkKVDim);
+-                transfer(kv.v_f8, runner_->host_kv_raw_v[visit], kv.kv_fmt == 3 ? kInkKVDim / 2 : kInkKVDim);
++                const auto format = static_cast<InkKvDtype>(kv.kv_fmt);
++                transfer(kv.k_f8, runner_->host_kv_raw_k[visit], ink_kv_tensor_bytes(format, kInkKVDim, true));
++                transfer(kv.v_f8, runner_->host_kv_raw_v[visit], ink_kv_tensor_bytes(format, kInkKVDim, false));
+                 transfer(kv.k_sc, runner_->host_kv_raw_ksc[visit], kInkKVHeads * sizeof(float));
+                 transfer(kv.v_sc, runner_->host_kv_raw_vsc[visit], kInkKVHeads * sizeof(float));
+             }
+@@ -1016,8 +1018,10 @@
+                     nk += (size_t)n_pos * strata::ink::kInkKVDim * sizeof(__half);
+                     nv += (size_t)n_pos * strata::ink::kInkKVDim * sizeof(__half);
+                 } else {
+-                    const size_t v_stride = (kv.kv_fmt == 3) ? (strata::ink::kInkKVDim / 2) : strata::ink::kInkKVDim;
+-                    nk += (size_t)n_pos * strata::ink::kInkKVDim;
++                    const auto format = static_cast<strata::ink::InkKvDtype>(kv.kv_fmt);
++                    const size_t k_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, true);
++                    const size_t v_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, false);
++                    nk += (size_t)n_pos * k_stride;
+                     nv += (size_t)n_pos * v_stride;
+                     nks += (size_t)n_pos * strata::ink::kInkKVHeads * sizeof(float);
+                     nvs += (size_t)n_pos * strata::ink::kInkKVHeads * sizeof(float);
+@@ -1050,8 +1054,10 @@
+                 copy_d2h(kv.k_f16, sizeof(__half), strata::ink::kInkKVDim, ck.swa_k);
+                 copy_d2h(kv.v_f16, sizeof(__half), strata::ink::kInkKVDim, ck.swa_v);
+             } else {
+-                const size_t v_stride = (kv.kv_fmt == 3) ? (strata::ink::kInkKVDim / 2) : strata::ink::kInkKVDim;
+-                copy_d2h(kv.k_f8, 1, strata::ink::kInkKVDim, ck.swa_k);
++                const auto format = static_cast<strata::ink::InkKvDtype>(kv.kv_fmt);
++                const size_t k_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, true);
++                const size_t v_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, false);
++                copy_d2h(kv.k_f8, 1, k_stride, ck.swa_k);
+                 copy_d2h(kv.v_f8, 1, v_stride, ck.swa_v);
+                 copy_d2h(kv.k_sc, sizeof(float), strata::ink::kInkKVHeads, ck.swa_ksc);
+                 copy_d2h(kv.v_sc, sizeof(float), strata::ink::kInkKVHeads, ck.swa_vsc);
+@@ -1147,8 +1153,10 @@
+                 copy_h2d(kv.k_f16, sizeof(__half), strata::ink::kInkKVDim, ck.swa_k, ok);
+                 copy_h2d(kv.v_f16, sizeof(__half), strata::ink::kInkKVDim, ck.swa_v, ov);
+             } else {
+-                const size_t v_stride = (kv.kv_fmt == 3) ? (strata::ink::kInkKVDim / 2) : strata::ink::kInkKVDim;
+-                copy_h2d(kv.k_f8, 1, strata::ink::kInkKVDim, ck.swa_k, ok);
++                const auto format = static_cast<strata::ink::InkKvDtype>(kv.kv_fmt);
++                const size_t k_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, true);
++                const size_t v_stride = ink_kv_tensor_bytes(format, strata::ink::kInkKVDim, false);
++                copy_h2d(kv.k_f8, 1, k_stride, ck.swa_k, ok);
+                 copy_h2d(kv.v_f8, 1, v_stride, ck.swa_v, ov);
+                 copy_h2d(kv.k_sc, sizeof(float), strata::ink::kInkKVHeads, ck.swa_ksc, oks);
+                 copy_h2d(kv.v_sc, sizeof(float), strata::ink::kInkKVHeads, ck.swa_vsc, ovs);
+diff --git a/engine/src/inkling2/cuda/ink_runner.cuh b/engine/src/inkling2/cuda/ink_runner.cuh
+--- a/engine/src/inkling2/cuda/ink_runner.cuh
++++ b/engine/src/inkling2/cuda/ink_runner.cuh
+@@ -2739,9 +2739,7 @@
+     }
+ 
+     static size_t kv_bytes_per_visit_pos(InkKvDtype dt) noexcept {
+-        if (dt == InkKvDtype::FP16) return (size_t)kInkKVDim * 4u;
+-        if (dt == InkKvDtype::K8V4) return (size_t)kInkKVDim + ((size_t)kInkKVDim / 2u) + (size_t)(2 * kInkKVHeads * 4);
+-        return (size_t)kInkKVDim * 2u + (size_t)(2 * kInkKVHeads * 4);  // FP8 or K8V8
++        return ink_kv_position_bytes(dt);
+     }
+ 
+     InkCudaRunner(InkCudaModel& model) : m(model) {}
+@@ -3046,9 +3044,9 @@
+                         kv_bump(elems * sizeof(__half));
+                         kv_bump(elems * sizeof(__half));
+                     } else {
+-                        const size_t v_b = (kv_dtype == InkKvDtype::K8V4) ? (elems / 2u) : elems;
++                        const size_t v_b = ink_kv_tensor_bytes(kv_dtype, elems, false);
+                         const size_t sc_b = (size_t)max_slots * dcap * kInkKVHeads * sizeof(float);
+-                        kv_bump(elems);
++                        kv_bump(ink_kv_tensor_bytes(kv_dtype, elems, true));
+                         kv_bump(v_b);
+                         kv_bump(sc_b);
+                         kv_bump(sc_b);
+@@ -3087,9 +3085,9 @@
+                         ok_sw = alloc_mapped_host<__half>(elems, host_kv_raw_k[v], kv_desc[v].k_f16)
+                              && alloc_mapped_host<__half>(elems, host_kv_raw_v[v], kv_desc[v].v_f16);
+                     } else {
+-                        const size_t v_b  = (kv_dtype == InkKvDtype::K8V4) ? (elems / 2u) : elems;
++                        const size_t v_b  = ink_kv_tensor_bytes(kv_dtype, elems, false);
+                         const size_t sc_n = (size_t)max_slots * dcap * kInkKVHeads;
+-                        ok_sw = alloc_mapped_host<uint8_t>(elems, host_kv_raw_k[v], kv_desc[v].k_f8)
++                        ok_sw = alloc_mapped_host<uint8_t>(ink_kv_tensor_bytes(kv_dtype, elems, true), host_kv_raw_k[v], kv_desc[v].k_f8)
+                              && alloc_mapped_host<uint8_t>(v_b,   host_kv_raw_v[v], kv_desc[v].v_f8)
+                              && alloc_mapped_host<float>(sc_n,    host_kv_raw_ksc[v], kv_desc[v].k_sc)
+                              && alloc_mapped_host<float>(sc_n,    host_kv_raw_vsc[v], kv_desc[v].v_sc);
+@@ -3102,9 +3100,9 @@
+                         kv_desc[v].k_f16 = reinterpret_cast<__half*>(kv_slice(elems * sizeof(__half)));
+                         kv_desc[v].v_f16 = reinterpret_cast<__half*>(kv_slice(elems * sizeof(__half)));
+                     } else {
+-                        const size_t v_b = (kv_dtype == InkKvDtype::K8V4) ? (elems / 2u) : elems;
++                        const size_t v_b = ink_kv_tensor_bytes(kv_dtype, elems, false);
+                         const size_t sc_b = (size_t)max_slots * dcap * kInkKVHeads * sizeof(float);
+-                        kv_desc[v].k_f8 = kv_slice(elems);
++                        kv_desc[v].k_f8 = kv_slice(ink_kv_tensor_bytes(kv_dtype, elems, true));
+                         kv_desc[v].v_f8 = kv_slice(v_b);
+                         kv_desc[v].k_sc = reinterpret_cast<float*>(kv_slice(sc_b));
+                         kv_desc[v].v_sc = reinterpret_cast<float*>(kv_slice(sc_b));
+@@ -3113,8 +3111,8 @@
+                     kv_desc[v].k_f16 = dalloc<__half>(elems);
+                     kv_desc[v].v_f16 = dalloc<__half>(elems);
+                 } else {
+-                    kv_desc[v].k_f8 = dalloc<uint8_t>(elems);
+-                    kv_desc[v].v_f8 = dalloc<uint8_t>((kv_dtype == InkKvDtype::K8V4) ? (elems / 2u) : elems);
++                    kv_desc[v].k_f8 = dalloc<uint8_t>(ink_kv_tensor_bytes(kv_dtype, elems, true));
++                    kv_desc[v].v_f8 = dalloc<uint8_t>(ink_kv_tensor_bytes(kv_dtype, elems, false));
+                     kv_desc[v].k_sc = dalloc<float>((size_t)max_slots * dcap * kInkKVHeads);
+                     kv_desc[v].v_sc = dalloc<float>((size_t)max_slots * dcap * kInkKVHeads);
+                 }
+@@ -3126,9 +3124,9 @@
+                     hok = alloc_mapped_host<__half>(helems, host_kv_raw_k[v], kv_desc[v].h_k_f16)
+                        && alloc_mapped_host<__half>(helems, host_kv_raw_v[v], kv_desc[v].h_v_f16);
+                 } else {
+-                    const size_t v_b = (kv_dtype == InkKvDtype::K8V4) ? (helems / 2u) : helems;
++                    const size_t v_b = ink_kv_tensor_bytes(kv_dtype, helems, false);
+                     const size_t sc_n = (size_t)max_slots * hcap * kInkKVHeads;
+-                    hok = alloc_mapped_host<uint8_t>(helems, host_kv_raw_k[v], kv_desc[v].h_k_f8)
++                    hok = alloc_mapped_host<uint8_t>(ink_kv_tensor_bytes(kv_dtype, helems, true), host_kv_raw_k[v], kv_desc[v].h_k_f8)
+                        && alloc_mapped_host<uint8_t>(v_b, host_kv_raw_v[v], kv_desc[v].h_v_f8)
+                        && alloc_mapped_host<float>(sc_n, host_kv_raw_ksc[v], kv_desc[v].h_k_sc)
+                        && alloc_mapped_host<float>(sc_n, host_kv_raw_vsc[v], kv_desc[v].h_v_sc);
+@@ -3532,9 +3530,9 @@
+                                     all_ok = alloc_mapped_host<__half>(helems, host_kv_raw_k[v], kv_desc[v].h_k_f16)
+                                           && alloc_mapped_host<__half>(helems, host_kv_raw_v[v], kv_desc[v].h_v_f16);
+                                 } else {
+-                                    const size_t v_b = (kv_dtype == InkKvDtype::K8V4) ? (helems / 2u) : helems;
++                                    const size_t v_b = ink_kv_tensor_bytes(kv_dtype, helems, false);
+                                     const size_t sc_n = (size_t)max_slots * hcap * kInkKVHeads;
+-                                    all_ok = alloc_mapped_host<uint8_t>(helems, host_kv_raw_k[v], kv_desc[v].h_k_f8)
++                                    all_ok = alloc_mapped_host<uint8_t>(ink_kv_tensor_bytes(kv_dtype, helems, true), host_kv_raw_k[v], kv_desc[v].h_k_f8)
+                                           && alloc_mapped_host<uint8_t>(v_b, host_kv_raw_v[v], kv_desc[v].h_v_f8)
+                                           && alloc_mapped_host<float>(sc_n, host_kv_raw_ksc[v], kv_desc[v].h_k_sc)
+                                           && alloc_mapped_host<float>(sc_n, host_kv_raw_vsc[v], kv_desc[v].h_v_sc);
+@@ -3610,14 +3608,15 @@
+                 kv_desc[v].k_f16 = nk;
+                 kv_desc[v].v_f16 = nv;
+             } else {
+-                const bool v4 = (kv_dtype == InkKvDtype::K8V4);
+-                const size_t old_v_b = v4 ? (old_slot_el / 2u) : old_slot_el;
+-                const size_t new_v_b = v4 ? (new_slot_el / 2u) : new_slot_el;
++                const size_t old_k_b = ink_kv_tensor_bytes(kv_dtype, old_slot_el, true);
++                const size_t new_k_b = ink_kv_tensor_bytes(kv_dtype, new_slot_el, true);
++                const size_t old_v_b = ink_kv_tensor_bytes(kv_dtype, old_slot_el, false);
++                const size_t new_v_b = ink_kv_tensor_bytes(kv_dtype, new_slot_el, false);
+                 const size_t old_sc  = (size_t)old_cap * kInkKVHeads;
+                 const size_t new_sc  = (size_t)new_cap * kInkKVHeads;
+                 uint8_t *nk = nullptr, *nv = nullptr;
+                 float *nks = nullptr, *nvs = nullptr;
+-                if (cudaMalloc(&nk, new_tot_el) != cudaSuccess ||
++                if (cudaMalloc(&nk, (size_t)max_slots * new_k_b) != cudaSuccess ||
+                     cudaMalloc(&nv, (size_t)max_slots * new_v_b) != cudaSuccess ||
+                     cudaMalloc(&nks, (size_t)max_slots * new_sc * sizeof(float)) != cudaSuccess ||
+                     cudaMalloc(&nvs, (size_t)max_slots * new_sc * sizeof(float)) != cudaSuccess) {
+@@ -3628,8 +3627,8 @@
+                     return false;
+                 }
+                 for (int sl = 0; sl < max_slots; ++sl) {
+-                    cudaMemcpyAsync(nk + (size_t)sl * new_slot_el, kv_desc[v].k_f8 + (size_t)sl * old_slot_el,
+-                                    old_slot_el, cudaMemcpyDeviceToDevice, vst);
++                    cudaMemcpyAsync(nk + (size_t)sl * new_k_b, kv_desc[v].k_f8 + (size_t)sl * old_k_b,
++                                    old_k_b, cudaMemcpyDeviceToDevice, vst);
+                     cudaMemcpyAsync(nv + (size_t)sl * new_v_b, kv_desc[v].v_f8 + (size_t)sl * old_v_b,
+                                     old_v_b, cudaMemcpyDeviceToDevice, vst);
+                     cudaMemcpyAsync(nks + (size_t)sl * new_sc, kv_desc[v].k_sc + (size_t)sl * old_sc,
+diff --git a/engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh b/engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh
+--- a/engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh
++++ b/engine/src/inkling2/cuda/ink_elastic_kv_ssd.cuh
+@@ -562,9 +562,7 @@
+     }
+ 
+     static size_t kv_bytes_per_pos(InkKvDtype dt) noexcept {
+-        if (dt == InkKvDtype::FP16) return (size_t)kInkKVDim * 4u;
+-        if (dt == InkKvDtype::K8V4) return (size_t)kInkKVDim + ((size_t)kInkKVDim / 2u) + (size_t)(2 * kInkKVHeads * 4);
+-        return (size_t)kInkKVDim * 2u + (size_t)(2 * kInkKVHeads * 4);
++        return ink_kv_position_bytes(dt);
+     }
+ 
+     /// Plan 3-tier global KV capacities at runner init (when STRATA_INK_ELASTIC_1M=1).
+@@ -635,8 +633,8 @@
+             v_bytes_page  = elems_page * sizeof(__half);
+             sc_bytes_page = 0;
+         } else {
+-            k_bytes_page  = elems_page;
+-            v_bytes_page  = (kv_dtype == InkKvDtype::K8V4) ? (elems_page / 2u) : elems_page;
++            k_bytes_page  = ink_kv_tensor_bytes(kv_dtype, elems_page, true);
++            v_bytes_page  = ink_kv_tensor_bytes(kv_dtype, elems_page, false);
+             sc_bytes_page = (size_t)max_slots * kPageTokens * kInkKVHeads * sizeof(float);
+         }
+         const size_t raw_pb = k_bytes_page + v_bytes_page + 2u * sc_bytes_page;
+@@ -995,9 +993,9 @@
+                     ok = RunnerT::template alloc_mapped_host<__half>(new_tot_el, rk, dk16)
+                       && RunnerT::template alloc_mapped_host<__half>(new_tot_el, rv, dv16);
+                 } else {
+-                    const size_t v_b  = (kv_dtype == InkKvDtype::K8V4) ? (new_tot_el / 2u) : new_tot_el;
++                    const size_t v_b  = ink_kv_tensor_bytes(kv_dtype, new_tot_el, false);
+                     const size_t sc_n = (size_t)max_slots * (size_t)want_t1 * kInkKVHeads;
+-                    ok = RunnerT::template alloc_mapped_host<uint8_t>(new_tot_el, rk, dk8)
++                    ok = RunnerT::template alloc_mapped_host<uint8_t>(ink_kv_tensor_bytes(kv_dtype, new_tot_el, true), rk, dk8)
+                       && RunnerT::template alloc_mapped_host<uint8_t>(v_b, rv, dv8)
+                       && RunnerT::template alloc_mapped_host<float>(sc_n, rks, dks)
+                       && RunnerT::template alloc_mapped_host<float>(sc_n, rvs, dvs);
+@@ -1031,15 +1029,16 @@
+                                         old_slot_el * sizeof(__half));
+                         }
+                     } else {
+-                        const bool v4 = (kv_dtype == InkKvDtype::K8V4);
+-                        const size_t old_vb = v4 ? (old_slot_el / 2u) : old_slot_el;
+-                        const size_t new_vb = v4 ? (new_slot_el / 2u) : new_slot_el;
++                        const size_t old_kb = ink_kv_tensor_bytes(kv_dtype, old_slot_el, true);
++                        const size_t new_kb = ink_kv_tensor_bytes(kv_dtype, new_slot_el, true);
++                        const size_t old_vb = ink_kv_tensor_bytes(kv_dtype, old_slot_el, false);
++                        const size_t new_vb = ink_kv_tensor_bytes(kv_dtype, new_slot_el, false);
+                         const size_t old_sc = (size_t)old_h * kInkKVHeads;
+                         const size_t new_sc = (size_t)want_t1 * kInkKVHeads;
+                         for (int sl = 0; sl < max_slots; ++sl) {
+-                            std::memcpy(reinterpret_cast<uint8_t*>(rk) + (size_t)sl * new_slot_el,
+-                                        reinterpret_cast<const uint8_t*>(r.host_kv_raw_k[v]) + (size_t)sl * old_slot_el,
+-                                        old_slot_el);
++                            std::memcpy(reinterpret_cast<uint8_t*>(rk) + (size_t)sl * new_kb,
++                                        reinterpret_cast<const uint8_t*>(r.host_kv_raw_k[v]) + (size_t)sl * old_kb,
++                                        old_kb);
+                             std::memcpy(reinterpret_cast<uint8_t*>(rv) + (size_t)sl * new_vb,
+                                         reinterpret_cast<const uint8_t*>(r.host_kv_raw_v[v]) + (size_t)sl * old_vb,
+                                         old_vb);
+diff --git a/engine/src/inkling2/cuda/ink_rtx5060ti_opt.cuh b/engine/src/inkling2/cuda/ink_rtx5060ti_opt.cuh
+--- a/engine/src/inkling2/cuda/ink_rtx5060ti_opt.cuh
++++ b/engine/src/inkling2/cuda/ink_rtx5060ti_opt.cuh
+@@ -910,8 +910,9 @@
+         if (kvd == InkKvDtype::FP16 || slots < 16) return false;
+         free_all();
+         auto bytes_for_pos = [&](int pos_c) -> size_t {
+-            const size_t k_b  = (size_t)slots * pos_c * kInkKVHeads * kInkHeadDim;
+-            const size_t v_b  = (kvd == InkKvDtype::K8V4) ? (k_b / 2u) : k_b;
++            const size_t elements = (size_t)slots * pos_c * kInkKVDim;
++            const size_t k_b  = ink_kv_tensor_bytes(kvd, elements, true);
++            const size_t v_b  = ink_kv_tensor_bytes(kvd, elements, false);
+             const size_t sc_b = (size_t)slots * pos_c * kInkKVHeads * sizeof(float);
+             const size_t one  = ((k_b + 255ull) & ~255ull) + ((v_b + 255ull) & ~255ull)
+                               + 2u * ((sc_b + 255ull) & ~255ull);
+@@ -931,8 +932,9 @@
+         const size_t tot = bytes_for_pos(chosen);
+         if (cudaMalloc(&d_slab, tot) != cudaSuccess) { cudaGetLastError(); d_slab = nullptr; slab_bytes = 0; return false; }
+         slab_bytes = tot;
+-        const size_t k_b  = (size_t)slots * chosen * kInkKVHeads * kInkHeadDim;
+-        const size_t v_b  = (kvd == InkKvDtype::K8V4) ? (k_b / 2u) : k_b;
++        const size_t elements = (size_t)slots * chosen * kInkKVDim;
++        const size_t k_b  = ink_kv_tensor_bytes(kvd, elements, true);
++        const size_t v_b  = ink_kv_tensor_bytes(kvd, elements, false);
+         const size_t sc_b = (size_t)slots * chosen * kInkKVHeads * sizeof(float);
+         size_t off = 0;
+         auto bump = [&](size_t b) -> uint8_t* {
+@@ -972,8 +974,8 @@
+         if (!src_k || !src_v || !src_ksc || !src_vsc || src_cap == 0) return false;
+         const int len = std::max(1, std::min<int>((int)src_cap, std::min(cap_pos, n_pos)));
+         if (wait_comp) INK_CK(cudaStreamWaitEvent(dma_st, ev_comp[buf], 0));
+-        const size_t k_row_b  = (size_t)kInkKVHeads * kInkHeadDim;
+-        const size_t v_row_b  = (dtype == InkKvDtype::K8V4) ? (k_row_b / 2u) : k_row_b;
++        const size_t k_row_b  = ink_kv_tensor_bytes(dtype, kInkKVDim, true);
++        const size_t v_row_b  = ink_kv_tensor_bytes(dtype, kInkKVDim, false);
+         const size_t sc_row_b = (size_t)kInkKVHeads * sizeof(float);
+         const cudaMemcpyKind kind = use_true_h2d ? cudaMemcpyHostToDevice : cudaMemcpyDefault;
+         INK_CK(cudaMemcpy2DAsync(d_k[buf],   (size_t)cap_pos * k_row_b,  src_k,   src_cap * k_row_b,  (size_t)len * k_row_b,  cap_slots, kind, dma_st));
+diff --git a/engine/src/inkling2/cuda/ink_5060ti_fp8.cuh b/engine/src/inkling2/cuda/ink_5060ti_fp8.cuh
+--- a/engine/src/inkling2/cuda/ink_5060ti_fp8.cuh
++++ b/engine/src/inkling2/cuda/ink_5060ti_fp8.cuh
+@@ -1400,18 +1400,18 @@
+                     const __half2 h1 = __hmul2(fp8x2_to_h2((uint16_t)(u >> 16)), sc2);
+                     dptr[0] = *reinterpret_cast<const uint32_t*>(&h0);
+                     dptr[1] = *reinterpret_cast<const uint32_t*>(&h1);
+-                } else if (kv.kv_fmt == 2 || is_k) {
++                } else if (!ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), is_k)) {
+                     const uint8_t* p = is_k ? (use_host ? kv.h_k_f8 : kv.k_f8) : (use_host ? kv.h_v_f8 : kv.v_f8);
+                     const float sc = (is_k ? (use_host ? kv.h_k_sc : kv.k_sc) : (use_host ? kv.h_v_sc : kv.v_sc))[hbase];
+                     const uint32_t u = *reinterpret_cast<const uint32_t*>(p + base);
+                     dptr[0] = pack_fp16x2_rn((float)(int8_t)(u & 0xFFu) * sc, (float)(int8_t)((u >> 8) & 0xFFu) * sc);
+                     dptr[1] = pack_fp16x2_rn((float)(int8_t)((u >> 16) & 0xFFu) * sc, (float)(int8_t)(u >> 24) * sc);
+                 } else {
+-                    const uint8_t* p = use_host ? kv.h_v_f8 : kv.v_f8;
+-                    const float sc = (use_host ? kv.h_v_sc : kv.v_sc)[hbase];
+-                    const uint16_t vp = *reinterpret_cast<const uint16_t*>(p + hbase * (D / 2) + (size_t)d4 * 2);
+-                    dptr[0] = pack_fp16x2_rn((float)((int)(vp & 0xFu) - 8) * sc, (float)((int)((vp >> 4) & 0xFu) - 8) * sc);
+-                    dptr[1] = pack_fp16x2_rn((float)((int)((vp >> 8) & 0xFu) - 8) * sc, (float)((int)((vp >> 12) & 0xFu) - 8) * sc);
++                    const uint8_t* p = is_k ? (use_host ? kv.h_k_f8 : kv.k_f8) : (use_host ? kv.h_v_f8 : kv.v_f8);
++                    const float sc = (is_k ? (use_host ? kv.h_k_sc : kv.k_sc) : (use_host ? kv.h_v_sc : kv.v_sc))[hbase];
++                    const float4 values = ink_q4_load4(p, base, sc);
++                    dptr[0] = pack_fp16x2_rn(values.x, values.y);
++                    dptr[1] = pack_fp16x2_rn(values.z, values.w);
+                 }
+             } else { dptr[0] = 0u; dptr[1] = 0u; }
+         }
+diff --git a/engine/src/inkling2/cuda/ink_rtx5090_kernels.cuh b/engine/src/inkling2/cuda/ink_rtx5090_kernels.cuh
+--- a/engine/src/inkling2/cuda/ink_rtx5090_kernels.cuh
++++ b/engine/src/inkling2/cuda/ink_rtx5090_kernels.cuh
+@@ -297,18 +297,18 @@
+                     const float2 f1 = e4m3x2_to_f32x2((uint16_t)(u >> 16));
+                     dptr[0] = pack_fp16x2_rn(f0.x * sc, f0.y * sc);
+                     dptr[1] = pack_fp16x2_rn(f1.x * sc, f1.y * sc);
+-                } else if (kv.kv_fmt == 2 || is_k) {
++                } else if (!ink_kv_is_packed4(static_cast<InkKvDtype>(kv.kv_fmt), is_k)) {
+                     const uint8_t* p = is_k ? (use_host ? kv.h_k_f8 : kv.k_f8) : (use_host ? kv.h_v_f8 : kv.v_f8);
+                     const float sc = (is_k ? (use_host ? kv.h_k_sc : kv.k_sc) : (use_host ? kv.h_v_sc : kv.v_sc))[hbase];
+                     const uint32_t u = *reinterpret_cast<const uint32_t*>(p + base);
+                     dptr[0] = pack_fp16x2_rn((float)(int8_t)(u & 0xFFu) * sc, (float)(int8_t)((u >> 8) & 0xFFu) * sc);
+                     dptr[1] = pack_fp16x2_rn((float)(int8_t)((u >> 16) & 0xFFu) * sc, (float)(int8_t)(u >> 24) * sc);
+                 } else {
+-                    const uint8_t* p = use_host ? kv.h_v_f8 : kv.v_f8;
+-                    const float sc = (use_host ? kv.h_v_sc : kv.v_sc)[hbase];
+-                    const uint16_t vp = *reinterpret_cast<const uint16_t*>(p + hbase * (D / 2) + (size_t)d4 * 2);
+-                    dptr[0] = pack_fp16x2_rn((float)((int)(vp & 0xFu) - 8) * sc, (float)((int)((vp >> 4) & 0xFu) - 8) * sc);
+-                    dptr[1] = pack_fp16x2_rn((float)((int)((vp >> 8) & 0xFu) - 8) * sc, (float)((int)((vp >> 12) & 0xFu) - 8) * sc);
++                    const uint8_t* p = is_k ? (use_host ? kv.h_k_f8 : kv.k_f8) : (use_host ? kv.h_v_f8 : kv.v_f8);
++                    const float sc = (is_k ? (use_host ? kv.h_k_sc : kv.k_sc) : (use_host ? kv.h_v_sc : kv.v_sc))[hbase];
++                    const float4 values = ink_q4_load4(p, base, sc);
++                    dptr[0] = pack_fp16x2_rn(values.x, values.y);
++                    dptr[1] = pack_fp16x2_rn(values.z, values.w);
+                 }
+             } else {
+                 dptr[0] = 0u; dptr[1] = 0u;

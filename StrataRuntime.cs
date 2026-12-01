@@ -16,9 +16,10 @@ internal static class StrataRuntime
     private const string DisplayName = "Strata " + ReleaseTag;
     internal static string BundleRoot => Path.Combine(AppContext.BaseDirectory, "Engine", "Strata", ReleaseTag);
     internal static string NativeDirectory => Path.Combine(BundleRoot, "native");
+    internal static string InklingK4V4Executable => Path.Combine(NativeDirectory, "inkling", "strata-inkling-delta-cache-k4v4.exe");
     internal static string InklingRamCacheExecutable => Path.Combine(NativeDirectory, "inkling", "strata-inkling-delta-cache.exe");
-    internal static string InklingExecutable => File.Exists(InklingRamCacheExecutable) ? InklingRamCacheExecutable :
-        Path.Combine(NativeDirectory, "inkling", "strata-inkling.exe");
+    internal static string InklingExecutable => File.Exists(InklingK4V4Executable) ? InklingK4V4Executable :
+        File.Exists(InklingRamCacheExecutable) ? InklingRamCacheExecutable : Path.Combine(NativeDirectory, "inkling", "strata-inkling.exe");
     internal static string StateRoot => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DELTA_mini", "Strata");
     private static readonly (string Suffix, string ComputeCapability)[] SupportedGpus =

@@ -15,6 +15,7 @@ internal sealed class LocalModelServer : IDisposable
     private const int MaxPrefillChunkTokens = 4096;
     private const int MinChunkReserveMiB = 2048;
     private const int DefaultChunkReserveMiB = 2560;
+    private const int K4V4VramThresholdMiB = 11 * 1024;
     private const int OpenAiPort = 18080;
     internal static readonly Uri Address = new($"http://127.0.0.1:{Port}/");
     internal static readonly Uri OpenAiAddress = new($"http://127.0.0.1:{OpenAiPort}/v1");
@@ -55,6 +56,10 @@ internal sealed class LocalModelServer : IDisposable
         var servingGpu = await StrataRuntime.ResolveServingGpuAsync(selectedGpuUuid, token);
         token.ThrowIfCancellationRequested();
         ResolvedGpu = servingGpu;
+        string kvFormat = GetKvFormat(servingGpu);
+        bool k4v4Engine = engine.Equals(StrataRuntime.InklingK4V4Executable, StringComparison.OrdinalIgnoreCase);
+        if (kvFormat == "k4v4" && !k4v4Engine)
+            throw new InvalidOperationException("K4V4를 지원하는 내장 Strata가 없습니다. Build-InklingRamCache.ps1을 실행하고 다시 빌드하세요.");
         var (prefillChunk, workspaceReserve) = servingGpu.FreeMiB switch
         {
             >= 20 * 1024 => (MaxPrefillChunkTokens, 0),
@@ -62,14 +67,14 @@ internal sealed class LocalModelServer : IDisposable
             _ => (MinPrefillChunkTokens, MinChunkReserveMiB)
         };
         var args = new List<string> { "--native", Model.FilePath, "--max-context", ContextTokens.ToString(),
-            "--kv", "k8v4", "--kv-offload", "auto", "--chunk", prefillChunk.ToString() };
+            "--kv", kvFormat, "--kv-offload", "auto", "--chunk", prefillChunk.ToString() };
         if (workspaceReserve > 0)
             args.AddRange(["--vram-reserve-mib", workspaceReserve.ToString()]);
         if (Model.Info.NeedsUnifiedLoader)
             args.AddRange(["--layer-split", "off"]);
 
         var env = new Dictionary<string, string>();
-        bool ramCache = engine.Equals(StrataRuntime.InklingRamCacheExecutable, StringComparison.OrdinalIgnoreCase);
+        bool ramCache = k4v4Engine || engine.Equals(StrataRuntime.InklingRamCacheExecutable, StringComparison.OrdinalIgnoreCase);
         if (ramCache)
             env.Add("STRATA_INK_PARK_PROMPT", "1");
         if (Model.VisionEnabled)
@@ -133,7 +138,7 @@ internal sealed class LocalModelServer : IDisposable
             info.Environment.Remove(key);
         info.StandardOutputEncoding = Encoding.UTF8;
         info.StandardErrorEncoding = Encoding.UTF8;
-        report($"Inkling {StrataRuntime.InklingVersion} · GPU {servingGpu.Index} {servingGpu.Name} · 문맥 {ContextTokens:N0} · P1");
+        report($"Inkling {StrataRuntime.InklingVersion} · GPU {servingGpu.Index} {servingGpu.Name} · 문맥 {ContextTokens:N0} · P1 · KV {kvFormat.ToUpperInvariant()}");
         if (ramCache)
             report("P1 RAM 대화 캐시 활성화");
         report($"프리필 블록 요청 · {prefillChunk:N0}토큰" +
@@ -163,6 +168,8 @@ internal sealed class LocalModelServer : IDisposable
             throw;
         }
     }
+
+    private static string GetKvFormat(ServingGpu gpu) => gpu.TotalMiB <= K4V4VramThresholdMiB ? "k4v4" : "k8v4";
 
     private static async Task WaitUntilReadyAsync(string ready, int pid, Task<int> exit, CancellationToken token)
     {

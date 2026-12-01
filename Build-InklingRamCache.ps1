@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $revision = '8db8753d55850a1e36cf61db19faf8f08fa90f30'
 $patch = Join-Path $PSScriptRoot 'InklingRamCache.patch'
+$kvPatch = Join-Path $PSScriptRoot 'InklingK4V4.patch'
 $destination = Join-Path $PSScriptRoot 'Engine\Strata\v0.2.23\native\inkling'
 if (-not (Test-Path -LiteralPath (Join-Path $destination 'strata-inkling.exe') -PathType Leaf)) {
     throw 'Run Prepare-Strata.ps1 before building the RAM cache engine.'
@@ -26,7 +27,7 @@ $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 $ninja = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $nvcc = Join-Path $CudaToolkit 'bin\nvcc.exe'
-foreach ($dependency in @($cmake, $ninja, $vcvars, $nvcc, $patch)) {
+foreach ($dependency in @($cmake, $ninja, $vcvars, $nvcc, $patch, $kvPatch)) {
     if (-not (Test-Path -LiteralPath $dependency -PathType Leaf)) { throw "Missing build file: $dependency" }
 }
 
@@ -37,13 +38,20 @@ if (-not (Test-Path -LiteralPath $tree)) {
 }
 $head = & git -C $tree rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $head -ne $revision) { throw "Unexpected Strata revision in $tree" }
-& git -C $tree apply --check $patch 2>$null
-if ($LASTEXITCODE -eq 0) {
-    & git -C $tree apply $patch
-    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the RAM cache patch.' }
-} else {
-    & git -C $tree apply --reverse --check $patch 2>$null
-    if ($LASTEXITCODE -ne 0) { throw 'The build worktree does not match the pinned RAM cache patch.' }
+function Test-PatchApplied([string] $Path) {
+    $ErrorActionPreference = 'Continue'
+    & git -C $tree apply --reverse --check $Path 2>$null
+    $LASTEXITCODE -eq 0
+}
+if (-not (Test-PatchApplied $kvPatch)) {
+    # K4V4 adjusts part of the RAM-cache implementation. Apply that patch first
+    # when starting from the pinned revision or upgrading a RAM-cache-only tree.
+    if (-not (Test-PatchApplied $patch)) {
+        & git -C $tree apply $patch
+        if ($LASTEXITCODE -ne 0) { throw 'Could not apply the RAM cache patch.' }
+    }
+    & git -C $tree apply $kvPatch
+    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the K4V4 patch.' }
 }
 
 $env:VSLANG = '1033'
@@ -65,4 +73,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Inkling CUDA configuration failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Inkling CUDA build failed.' }
 
 $built = Join-Path $out 'src\inkling2\strata-inkling.exe'
-Copy-Item -LiteralPath $built -Destination (Join-Path $destination 'strata-inkling-delta-cache.exe')
+Copy-Item -LiteralPath $built -Destination (Join-Path $destination 'strata-inkling-delta-cache-k4v4.exe')
