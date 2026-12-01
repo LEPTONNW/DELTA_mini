@@ -26,6 +26,7 @@ internal static class StrataRuntime
     [
         ("RTX 2080 Ti", "7.5"),
         ("RTX 3070", "8.6"),
+        ("RTX 3070 Laptop GPU", "8.6"),
         ("RTX 3080", "8.6"),
         ("RTX 3090", "8.6"),
         ("RTX 4060", "8.9"),
