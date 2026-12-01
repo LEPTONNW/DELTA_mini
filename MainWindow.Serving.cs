@@ -14,20 +14,25 @@ public partial class MainWindow
 {
     private static readonly ServingGpuChoice AutomaticGpu =
         new(null, "GPU 자동 선택", "서버 시작 시 가용 VRAM이 가장 큰 지원 NVIDIA GPU를 선택합니다.");
-    private const int LowVramMiB = 8 * 1024;
+    private const int LowVramMiB = 10 * 1024;
     private readonly DispatcherTimer _speculativeDecodingTipTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private LocalModelServer? _server;
     private bool _serverReady;
     private bool _stoppingServer;
     private bool _preparingModel;
-    private bool _refreshingServingGpus;
+    private Task? _servingGpuRefresh;
+    private bool _updatingServingGpuChoices;
     private bool _lowVramForSpeculativeDecoding;
     private DraftMode SelectedDraft => DraftComboBox.SelectedValue is DraftMode mode ? mode : DraftMode.Off;
 
     private void ServingGpuComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_refreshingServingGpus)
-            UpdateSpeculativeDecodingTip(showOnLowVramSelection: true);
+        if (_updatingServingGpuChoices)
+            return;
+        if (e.RemovedItems.OfType<ServingGpuChoice>().Any(gpu => gpu.DefaultDraftOff) ||
+            e.AddedItems.OfType<ServingGpuChoice>().Any(gpu => gpu.DefaultDraftOff))
+            SelectDefaultDraft();
+        UpdateSpeculativeDecodingTip(showOnLowVramSelection: true);
     }
 
     private void RefreshDraftChoices()
@@ -43,7 +48,18 @@ public partial class MainWindow
             _ => [DraftOption.Off]
         };
         DraftComboBox.ItemsSource = options;
-        DraftComboBox.SelectedValue = model is LocalModel registered ? registered.Draft : options[0].Mode;
+        SelectDefaultDraft();
+    }
+
+    private void SelectDefaultDraft()
+    {
+        if (DraftComboBox?.Items.Count is not > 0 || _server is not null || _preparingModel)
+            return;
+
+        DraftMode modelDefault = ModelComboBox.SelectedItem is LocalModel registered ? registered.Draft :
+            ((DraftOption)DraftComboBox.Items[0]).Mode;
+        DraftComboBox.SelectedValue = ServingGpuComboBox.SelectedItem is ServingGpuChoice { DefaultDraftOff: true }
+            ? DraftMode.Off : modelDefault;
     }
 
     private void DraftComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -67,7 +83,7 @@ public partial class MainWindow
         bool becameLowVram = lowVram && !_lowVramForSpeculativeDecoding;
         _lowVramForSpeculativeDecoding = lowVram;
         string help = lowVram
-            ? "VRAM 8GB 이하에서는 추측 디코딩이 느려질 수 있습니다. 응답이 느리면 꺼짐을 선택해 다시 시작하세요."
+            ? "VRAM 10GB 이하에서는 추측 디코딩이 느려질 수 있습니다. 응답이 느리면 꺼짐을 선택해 다시 시작하세요."
             : "등록된 모델에서 사용할 수 있는 초안기를 선택합니다. 설정은 서버 시작 시 적용됩니다.";
         SpeculativeDecodingTipText.Text = help;
         AutomationProperties.SetHelpText(DraftComboBox, help);
@@ -95,11 +111,16 @@ public partial class MainWindow
     private async void ServingGpuComboBox_DropDownOpened(object sender, EventArgs e) =>
         await RefreshServingGpuChoicesAsync();
 
-    private async Task RefreshServingGpuChoicesAsync()
+    private Task RefreshServingGpuChoicesAsync() => _servingGpuRefresh is { IsCompleted: false } pending
+        ? pending : _servingGpuRefresh = DetectServingGpusAsync();
+
+    private static ServingGpuChoice DescribeAutomaticGpu(IReadOnlyList<ServingGpu> gpus) =>
+        StrataRuntime.SelectAutomaticGpu(gpus) is { } automatic
+            ? AutomaticGpu with { TotalMiB = automatic.TotalMiB, MaximumAutomaticTotalMiB = gpus.Max(gpu => gpu.TotalMiB) }
+            : AutomaticGpu with { Details = "지원되는 NVIDIA GPU가 감지되지 않았습니다." };
+
+    private async Task DetectServingGpusAsync()
     {
-        if (_refreshingServingGpus)
-            return;
-        _refreshingServingGpus = true;
         var token = _monitorLifetime.Token;
         try
         {
@@ -107,9 +128,7 @@ public partial class MainWindow
             if (token.IsCancellationRequested)
                 return;
 
-            var auto = StrataRuntime.SelectAutomaticGpu(gpus) is { } automatic
-                ? AutomaticGpu with { TotalMiB = automatic.TotalMiB }
-                : AutomaticGpu with { Details = "지원되는 NVIDIA GPU가 감지되지 않았습니다." };
+            var auto = DescribeAutomaticGpu(gpus);
             var options = new List<ServingGpuChoice> { auto };
             options.AddRange(gpus.Select(gpu =>
             {
@@ -119,8 +138,9 @@ public partial class MainWindow
                     $"{gpu.Name} · VRAM {gpu.TotalMiB / 1024d:0.#} GiB", gpu.TotalMiB);
             }));
 
+            var previous = ServingGpuComboBox.SelectedItem as ServingGpuChoice;
             var choice = auto;
-            if (ServingGpuComboBox.SelectedItem is ServingGpuChoice { Uuid: not null } previous)
+            if (previous is { Uuid: not null })
             {
                 choice = options.FirstOrDefault(option => string.Equals(option.Uuid, previous.Uuid, StringComparison.OrdinalIgnoreCase))
                          ?? previous with { Available = false, TotalMiB = null, Details = "선택한 GPU가 현재 감지되지 않았습니다." };
@@ -130,10 +150,20 @@ public partial class MainWindow
 
             if (!options.SequenceEqual(ServingGpuComboBox.Items.OfType<ServingGpuChoice>()))
             {
-                ServingGpuComboBox.ItemsSource = options;
-                ServingGpuComboBox.SelectedItem = choice;
+                _updatingServingGpuChoices = true;
+                try
+                {
+                    ServingGpuComboBox.ItemsSource = options;
+                    ServingGpuComboBox.SelectedItem = choice;
+                }
+                finally
+                {
+                    _updatingServingGpuChoices = false;
+                }
             }
 
+            if ((previous?.DefaultDraftOff ?? false) != choice.DefaultDraftOff)
+                SelectDefaultDraft();
             UpdateSpeculativeDecodingTip(showOnLowVramSelection: true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -144,10 +174,6 @@ public partial class MainWindow
         {
             if (!token.IsCancellationRequested)
                 AppendLog($"서빙 GPU 목록 확인 실패 · {ex.Message}");
-        }
-        finally
-        {
-            _refreshingServingGpus = false;
         }
     }
 
@@ -169,6 +195,13 @@ public partial class MainWindow
             UpdateServerControls();
             return;
         }
+        if (_servingGpuRefresh is { IsCompleted: false } gpuRefresh)
+        {
+            await gpuRefresh;
+            if (_monitorLifetime.IsCancellationRequested || _stoppingServer || _preparingModel || _server is not null)
+                return;
+        }
+
         string? selectedGpuUuid = (ServingGpuComboBox.SelectedItem as ServingGpuChoice)?.Uuid;
         DraftMode draft = SelectedDraft;
         var builtIn = ModelComboBox.SelectedItem as BuiltInModel;
@@ -370,8 +403,10 @@ public partial class MainWindow
         UpdateChatControls();
     }
 
-    private sealed record ServingGpuChoice(string? Uuid, string Name, string Details, int? TotalMiB = null, bool Available = true)
+    private sealed record ServingGpuChoice(string? Uuid, string Name, string Details, int? TotalMiB = null,
+        bool Available = true, int? MaximumAutomaticTotalMiB = null)
     {
+        public bool DefaultDraftOff => (MaximumAutomaticTotalMiB ?? TotalMiB) is > 0 and <= LowVramMiB;
         public string Label => Available ? Name : $"{Name} · 사용 불가";
     }
 }

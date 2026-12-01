@@ -12,6 +12,8 @@ DELTA MINI는 Windows에서 Inkling-2-Mini 모델을 실행하는 WPF 앱입니�
 
 자체 포함 배포본은 앱 시작 시 GitHub의 최신 정식 릴리스를 확인합니다. 새 버전이 있으면 **업데이트** 또는 **나중에**를 선택할 수 있습니다. 업데이트를 선택하면 ZIP을 내려받아 SHA-256을 검증하고, 서빙을 종료한 뒤 앱을 교체하고 다시 실행합니다. `models` 폴더는 유지되며 교체된 파일은 앱 폴더 안 `.delta-mini-update`의 해당 작업 `previous`에 보관됩니다.
 
+v0.1.2 이하에서 v0.1.2.1로 올릴 때는 ZIP을 한 번 직접 내려받습니다. 네 자리 릴리스 태그는 v0.1.2.1부터 자동으로 확인할 수 있습니다.
+
 ## 지원 환경
 
 - Windows x64, AVX2를 지원하는 CPU, 시스템 RAM 32 GB 이상
@@ -35,6 +37,8 @@ DELTA MINI는 Windows에서 Inkling-2-Mini 모델을 실행하는 WPF 앱입니�
 보유한 Inkling-2-Mini GGUF 또는 Strata 모델은 **수동 지정**으로 등록할 수 있습니다. 파일 헤더로 내장 초안과 비전을 감지하며 별도 MTP·DFlash2·비전 파일을 직접 지정할 수도 있습니다. 파일과 모델의 조건은 각각의 배포 페이지에서 확인할 수 있습니다.
 
 **추측 디코딩** 메뉴에는 선택한 모델에서 사용할 수 있는 모드가 표시됩니다. SQ10·SQ15·SQ20은 **DFlash2**, **D-Spark**, **꺼짐**을 지원하고, 기본 IQ2·IQ3은 **DFlash2**와 **꺼짐**을 지원합니다. D-Spark는 SQ 모델에 내장된 초안기를 사용합니다. DFlash2의 GPU 배치는 Strata가 가용 VRAM을 보고 결정합니다.
+
+VRAM 10GB 이하 GPU를 직접 선택하거나, GPU 자동 선택에서 서빙 가능한 GPU가 모두 10GB 이하이면 추측 디코딩을 기본으로 **꺼짐**에 둡니다. 필요하면 메뉴에서 초안기를 직접 선택할 수 있습니다.
 
 ## 로컬 홈페이지와 OpenAI 호환 API
 
@@ -89,7 +93,7 @@ dotnet publish .\DELTA_mini.csproj -c Release -r win-x64 --self-contained true
 .\Build-InklingRamCache.ps1 -StrataSource '<Strata 체크아웃 경로>' -CudaToolkit '<CUDA 13 Toolkit 경로>'
 ```
 
-업데이트 배포 시 `DELTA_mini.csproj`의 `Version`과 GitHub 릴리스 태그 `vX.Y.Z`를 맞춥니다. 자체 포함 배포 폴더를 `DELTA-mini/`라는 최상위 디렉터리로 담은 `DELTA-MINI-win-x64.zip`을 정식 릴리스의 에셋으로 첨부합니다. 앱은 GitHub가 제공하는 ZIP의 SHA-256으로 다운로드를 검증합니다.
+업데이트 배포 시 `DELTA_mini.csproj`의 `Version`과 GitHub 릴리스 태그를 맞춥니다. 태그 형식은 `vX.Y.Z` 또는 `vX.Y.Z.W`를 지원합니다. 자체 포함 배포 폴더를 `DELTA-mini/`라는 최상위 디렉터리로 담은 `DELTA-MINI-win-x64.zip`을 정식 릴리스의 에셋으로 첨부합니다. 앱은 GitHub가 제공하는 ZIP의 SHA-256으로 다운로드를 검증합니다.
 
 ## 라이선스와 출처
 

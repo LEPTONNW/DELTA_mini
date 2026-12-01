@@ -21,6 +21,7 @@ internal static class AppUpdater
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(8) };
     private static string InstallDirectory => Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
     internal static Version CurrentVersion { get; } = typeof(AppUpdater).Assembly.GetName().Version!;
+    internal static string CurrentVersionLabel => CurrentVersion.ToString(CurrentVersion.Revision > 0 ? 4 : 3);
 
     internal static bool IsPortableInstall =>
         !Environment.GetCommandLineArgs().Contains("--skip-app-update", StringComparer.Ordinal) &&
@@ -30,7 +31,7 @@ internal static class AppUpdater
     internal static async Task<AppRelease?> CheckAsync(CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
-        request.Headers.UserAgent.ParseAdd("DELTA-MINI/" + CurrentVersion.ToString(3));
+        request.Headers.UserAgent.ParseAdd("DELTA-MINI/" + CurrentVersionLabel);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -44,7 +45,7 @@ internal static class AppUpdater
     {
         if (latest is not { Draft: false, Prerelease: false, TagName: { } tag } ||
             !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || version.Build < 0 ||
-            version.Revision >= 0 || tag != "v" + version || version <= new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build)))
+            tag != "v" + version || NormalizeVersion(version) <= NormalizeVersion(installed))
             return null;
 
         var asset = latest.Assets?.FirstOrDefault(candidate => candidate.Name == ArchiveName && candidate.State == "uploaded");
@@ -115,9 +116,12 @@ internal static class AppUpdater
         string assemblyPath = Path.Combine(payload, "DELTA_mini.dll");
         if (!File.Exists(Path.Combine(payload, Executable)) || !File.Exists(assemblyPath) ||
             !File.Exists(Path.Combine(payload, "hostfxr.dll")) || !Directory.Exists(Path.Combine(payload, "Engine")) ||
-            AssemblyName.GetAssemblyName(assemblyPath).Version != new Version(version.Major, version.Minor, version.Build, 0))
+            AssemblyName.GetAssemblyName(assemblyPath).Version != NormalizeVersion(version))
             throw new InvalidDataException("업데이트 파일의 구성 또는 버전이 릴리스 정보와 일치하지 않습니다.");
     }
+
+    private static Version NormalizeVersion(Version version) =>
+        new(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
 
     internal static void LaunchInstaller(string job)
     {

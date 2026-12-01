@@ -17,7 +17,7 @@ public partial class AppUpdateWindow : Window
         Owner = owner;
         _release = release;
         _ownerToken = ownerToken;
-        VersionText.Text = $"v{AppUpdater.CurrentVersion.ToString(3)} → v{release.Version} · {release.Archive.Size / 1e9:0.00} GB";
+        VersionText.Text = $"v{AppUpdater.CurrentVersionLabel} → v{release.Version} · {release.Archive.Size / 1e9:0.00} GB";
     }
 
     private async void Install_Click(object sender, RoutedEventArgs e)
