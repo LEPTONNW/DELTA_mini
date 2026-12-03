@@ -18,7 +18,7 @@ v0.1.2 이하에서 v0.1.2.1로 올릴 때는 ZIP을 한 번 직접 내려받습
 
 - Windows x64, AVX2를 지원하는 CPU, 시스템 RAM 32 GB 이상
 - NVIDIA 드라이버 580.65 이상
-- RTX 2080 Ti, RTX 3060 Laptop, RTX 3070 데스크톱·Laptop, RTX 3080, RTX 3090, RTX 4060 데스크톱·Laptop, GeForce RTX 50 시리즈 데스크톱·Laptop
+- RTX 2080 Ti, RTX 3050 데스크톱·Laptop, RTX 3060 Laptop, RTX 3070 데스크톱·Laptop, RTX 3080, RTX 3090, RTX 4060 데스크톱·Laptop, GeForce RTX 50 시리즈 데스크톱·Laptop
 
 서빙에 필요한 메모리는 선택한 모델, 문맥 길이, 가용 VRAM에 따라 달라집니다. VRAM **자동 안정** 옆에서 GPU를 선택할 수 있습니다. **GPU 자동 선택**은 시작 시 가용 VRAM이 가장 큰 지원 GPU를 사용합니다.
 

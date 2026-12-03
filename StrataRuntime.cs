@@ -26,6 +26,13 @@ internal static class StrataRuntime
     private static readonly (string Suffix, string ComputeCapability)[] SupportedGpus =
     [
         ("RTX 2080 Ti", "7.5"),
+        ("RTX 3050", "8.6"),
+        ("RTX 3050 6GB", "8.6"),
+        ("RTX 3050 8GB", "8.6"),
+        ("RTX 3050 OEM", "8.6"),
+        ("RTX 3050 Laptop GPU", "8.6"),
+        ("RTX 3050 4GB Laptop GPU", "8.6"),
+        ("RTX 3050 6GB Laptop GPU", "8.6"),
         ("RTX 3060 Laptop GPU", "8.6"),
         ("RTX 3070", "8.6"),
         ("RTX 3070 Laptop GPU", "8.6"),
