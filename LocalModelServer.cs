@@ -74,6 +74,11 @@ internal sealed class LocalModelServer : IDisposable
             args.AddRange(["--layer-split", "off"]);
 
         var env = new Dictionary<string, string>();
+        if (servingGpu.IsBlackwell)
+        {
+            env.Add("STRATA_INK_SM120", "1");
+            env.Add("STRATA_INK_PDL", "1"); // Decode-graph launch optimization also works without a matching SM120 table row.
+        }
         bool ramCache = k4v4Engine || engine.Equals(StrataRuntime.InklingRamCacheExecutable, StringComparison.OrdinalIgnoreCase);
         if (ramCache)
             env.Add("STRATA_INK_PARK_PROMPT", "1");
@@ -139,6 +144,8 @@ internal sealed class LocalModelServer : IDisposable
         info.StandardOutputEncoding = Encoding.UTF8;
         info.StandardErrorEncoding = Encoding.UTF8;
         report($"Inkling {StrataRuntime.InklingVersion} · GPU {servingGpu.Index} {servingGpu.Name} · 문맥 {ContextTokens:N0} · P1 · KV {kvFormat.ToUpperInvariant()}");
+        if (servingGpu.IsBlackwell)
+            report("Blackwell SM120 · Inkling 최적화 및 CUDA 그래프 PDL 요청");
         if (ramCache)
             report("P1 RAM 대화 캐시 활성화");
         report($"프리필 블록 요청 · {prefillChunk:N0}토큰" +

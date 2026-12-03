@@ -13,6 +13,7 @@ internal static class StrataRuntime
     private const string EngineVersion = "0.1.70";
     internal const string InklingVersion = "0.1.71";
     private const ulong MinimumRamKiB = 32UL * 1024 * 1024;
+    internal const string BlackwellComputeCapability = "12.0";
     private const string DisplayName = "Strata " + ReleaseTag;
     internal static string BundleRoot => Path.Combine(AppContext.BaseDirectory, "Engine", "Strata", ReleaseTag);
     internal static string NativeDirectory => Path.Combine(BundleRoot, "native");
@@ -25,15 +26,13 @@ internal static class StrataRuntime
     private static readonly (string Suffix, string ComputeCapability)[] SupportedGpus =
     [
         ("RTX 2080 Ti", "7.5"),
+        ("RTX 3060 Laptop GPU", "8.6"),
         ("RTX 3070", "8.6"),
         ("RTX 3070 Laptop GPU", "8.6"),
         ("RTX 3080", "8.6"),
         ("RTX 3090", "8.6"),
         ("RTX 4060", "8.9"),
-        ("RTX 4060 Laptop GPU", "8.9"),
-        ("RTX 5080", "12.0"),
-        ("RTX 5090", "12.0"),
-        ("RTX 5090 Laptop GPU", "12.0")
+        ("RTX 4060 Laptop GPU", "8.9")
     ];
 
     internal static async Task<StrataStatus> CheckAsync(CancellationToken cancellationToken)
@@ -132,12 +131,16 @@ internal static class StrataRuntime
                 int.TryParse(fields[4], out int total) && total > 0 &&
                 int.TryParse(fields[5], out int free) && free >= 0 && free <= total &&
                 Version.TryParse(fields[6], out var driver) && driver >= minimumDriver &&
-                SupportedGpus.Any(gpu => fields[2].EndsWith(gpu.Suffix, StringComparison.OrdinalIgnoreCase) &&
-                                         fields[3] == gpu.ComputeCapability))
-                gpus.Add(new ServingGpu(index, fields[1], fields[2], total, free, driver));
+                IsSupportedGpu(fields[2], fields[3]))
+                gpus.Add(new ServingGpu(index, fields[1], fields[2], total, free, driver, fields[3]));
         }
         return gpus.OrderBy(gpu => gpu.Index).ToArray();
     }
+
+    private static bool IsSupportedGpu(string name, string computeCapability) =>
+        (computeCapability == BlackwellComputeCapability && name.Contains("GeForce RTX 50", StringComparison.OrdinalIgnoreCase)) ||
+        SupportedGpus.Any(gpu => name.EndsWith(gpu.Suffix, StringComparison.OrdinalIgnoreCase) &&
+                                 computeCapability == gpu.ComputeCapability);
 
     internal static ServingGpu? SelectAutomaticGpu(IReadOnlyList<ServingGpu> gpus) =>
         gpus.MaxBy(gpu => gpu.FreeMiB);
@@ -223,5 +226,9 @@ internal static class StrataRuntime
     private sealed record Bundle(string Release, string EngineVersion, string ControlVersion, string Variant, string MinimumNvidiaDriver);
 }
 
-internal sealed record ServingGpu(int Index, string Uuid, string Name, int TotalMiB, int FreeMiB, Version Driver);
+internal sealed record ServingGpu(int Index, string Uuid, string Name, int TotalMiB, int FreeMiB, Version Driver,
+    string ComputeCapability)
+{
+    internal bool IsBlackwell => ComputeCapability == StrataRuntime.BlackwellComputeCapability;
+}
 internal sealed record StrataStatus(string Name, string Status, string Detail, bool Ready);
