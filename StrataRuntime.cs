@@ -12,7 +12,7 @@ internal static class StrataRuntime
     private const string ReleaseTag = "v0.2.23";
     private const string EngineVersion = "0.1.70";
     internal const string InklingVersion = "0.1.71";
-    private const ulong MinimumRamKiB = 32UL * 1024 * 1024;
+    private const ulong MinimumRamGiB = 16;
     internal const string BlackwellComputeCapability = "12.0";
     private const string DisplayName = "Strata " + ReleaseTag;
     internal static string BundleRoot => Path.Combine(AppContext.BaseDirectory, "Engine", "Strata", ReleaseTag);
@@ -25,6 +25,7 @@ internal static class StrataRuntime
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DELTA_mini", "Strata");
     private static readonly (string Suffix, string ComputeCapability)[] SupportedGpus =
     [
+        ("RTX 2060 SUPER", "7.5"),
         ("RTX 2080 Ti", "7.5"),
         ("RTX 3050", "8.6"),
         ("RTX 3050 6GB", "8.6"),
@@ -90,8 +91,8 @@ internal static class StrataRuntime
             if (gpu is null)
                 return new StrataStatus(DisplayName, "GPU 확인", $"지원 대상 GPU와 {driverRequirement}을 확인하세요.", false);
 
-            if (!GetPhysicallyInstalledSystemMemory(out ulong ramKiB) || ramKiB < MinimumRamKiB)
-                return new StrataStatus(DisplayName, "RAM 확인", "설치된 시스템 RAM 32 GB 이상이 필요합니다.", false);
+            if (!GetPhysicallyInstalledSystemMemory(out ulong ramKiB) || ramKiB < MinimumRamGiB * 1024 * 1024)
+                return new StrataStatus(DisplayName, "RAM 확인", $"설치된 시스템 RAM {MinimumRamGiB} GB 이상이 필요합니다.", false);
 
             return new StrataStatus(DisplayName, "내장 준비 완료",
                 $"Inkling {InklingVersion} · 기본 엔진·Control {EngineVersion} · CUDA 13 · {gpu.Name} · 드라이버 {gpu.Driver} · RAM {ramKiB / 1048576d:0.#} GiB",
